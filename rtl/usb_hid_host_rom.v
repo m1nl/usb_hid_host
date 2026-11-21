@@ -4,11 +4,11 @@ module usb_hid_host_rom(
   input  wire       clk,
 
   input  wire [9:0] addr,
-  output reg  [3:0] dout,
+  output reg  [7:0] dout,
   input  wire       en
 );
 
-reg [3:0] mem [0:1023];
+reg [7:0] mem [0:1023];
 
 initial
   $readmemh("usb_hid_host_rom.mem", mem);

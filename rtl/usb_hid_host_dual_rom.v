@@ -6,15 +6,15 @@ module usb_hid_host_dual_rom #(
   input  wire       clk,
 
   input  wire [9:0] addra,
-  output reg  [3:0] douta,
+  output reg  [7:0] douta,
   input  wire       ena,
 
   input  wire [9:0] addrb,
-  output reg  [3:0] doutb,
+  output reg  [7:0] doutb,
   input  wire       enb
 );
 
-reg [3:0] mem [0:1023];
+reg [7:0] mem [0:1023];
 
 initial
   $readmemh(MEMORY_FILE, mem);

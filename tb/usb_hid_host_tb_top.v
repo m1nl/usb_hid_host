@@ -30,12 +30,12 @@ module usb_hid_host_tb_top #(
   output wire [63:0] dbg_hid_regs,
 
   output wire [9:0] rom_addr,
-  output wire [3:0] rom_dout,
+  output wire [7:0] rom_dout,
   output wire       rom_en
 );
 
 wire [9:0] rom_addr_int;
-wire [3:0] rom_dout_int;
+wire [7:0] rom_dout_int;
 wire       rom_en_int;
 
 usb_hid_host #(

@@ -1,0 +1,566 @@
+// ---------------------------------------------------------------------------
+// Copyright 2023 nand2mario
+// Copyright 2026 Mateusz Nalewajski
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+// ---------------------------------------------------------------------------
+
+`default_nettype none
+`timescale 1ns / 1ps
+
+module ukp #(
+  parameter FULL_SPEED = 1
+) (
+  input wire clk,
+  input wire reset,
+  input wire cs,
+
+  input  wire usb_dm_i, usb_dp_i, // USB D- and D+
+  output wire usb_dm_o, usb_dp_o, // USB D- and D+
+  output wire usb_oe,             // USB OE
+
+  output reg        ukprdy,   // data frame is outputing
+  output reg        ukpstb,   // strobe for a byte within the frame
+  output reg        ukpstart, // marks start of read transaction
+  output reg  [7:0] ukpdat,   // output data when ukpstb = 1
+
+  output reg  [3:0] addra,
+  output reg  [3:0] addrb,
+  output reg        save,
+  output reg        load,
+  input  wire [7:0] load_data,
+
+  output wire [9:0] rom_addr,
+  input  wire [7:0] rom_dout,
+  output wire       rom_en,
+
+  output reg  connected,
+  output reg  full_speed,
+  output wire connerr,
+  output wire busy
+);
+
+// input filter parameters
+localparam RX_FILTER  = 3;  // last 3 samples
+localparam EOP_FILTER = 3;
+localparam SUM_WIDTH  = $clog2(RX_FILTER + 1) + 1;  // +/- 3 range
+
+wire [3:0] inst;
+wire [3:0] inst_high;
+wire       polarity;
+wire       sample;
+wire       transmission;
+wire       data01;
+wire       payload;
+wire       di;
+wire       dbit;
+wire       timing_0, timing_1, timing_rx;
+
+reg  [3:0] insth;  // current instruction
+reg  [7:0] wk;  // W register
+reg  [7:0] sb;  // out value
+reg  [2:0] sadr;  // out4 / outb write ptr
+reg  [7:0] data;  // received data
+reg  [2:0] nrztxct, nrzrxct;  // NRZI trans/recv count for bit stuffing
+reg  [8:0] bitaddr;  // 0~512
+reg  [2:0] timing;  // T register (0~7)
+reg  [2:0] prescaler;  // clock prescaler for low-speed
+reg [15:0] interval = 1;  // frame interval counter
+reg  [7:0] delay    = 1;  // inter-packet delay counter
+reg  [9:0] conct;  // watchdog counter
+
+reg eop, ug, up, um, did, dis, cond, eot, nak, stall;
+
+reg [RX_FILTER-1:0] dpi, dmi;
+
+reg signed [SUM_WIDTH-1:0] dsum, sum;
+
+reg [4:0] state, state_next;
+reg [9:0] pc, pc_next;
+reg [1:0] pc_step;
+reg pc_override;
+reg [9:0] wpc [0:1];
+
+`ifdef VERILATOR
+wire interval_frame = interval == 30;
+`else
+wire interval_frame = interval == (FULL_SPEED ? 60000 : 12000);
+`endif
+
+`ifdef VERILATOR
+wire timeout = 0;
+`else
+wire timeout = delay >= (FULL_SPEED && full_speed ? 90 : 144);  // 18 x bit time
+`endif
+
+assign polarity = full_speed;
+
+assign usb_dp_o = up;
+assign usb_dm_o = um;
+assign usb_oe   = ug;
+
+assign connerr = (&conct) && (di || connected);
+
+integer i;
+
+always @(*) begin
+  sum = 0;
+
+  for (i = 0; i < RX_FILTER; i = i + 1)
+    sum = sum
+      + {{(SUM_WIDTH-1){1'b0}}, dpi[i]}
+      - {{(SUM_WIDTH-1){1'b0}}, dmi[i]};
+end
+
+always @(posedge clk) begin
+  dpi <= {dpi[RX_FILTER-2:0], usb_dp_i};
+  dmi <= {dmi[RX_FILTER-2:0], usb_dm_i};
+
+  dsum <= sum;
+  eop  <= dpi[EOP_FILTER-1:0] == dmi[EOP_FILTER-1:0];
+end
+
+assign di   = (dsum < 0) ^ polarity;
+assign dbit = sb[7 - sadr[2:0]];
+
+// state machine
+localparam S_OPCODE = 0;
+localparam S_SYNC   = 1;
+localparam S_WAIT   = 2;
+localparam S_LDI0   = 3;
+localparam S_BX     = 4;
+localparam S_B0     = 5;
+localparam S_HIZ    = 6;
+localparam S_RX0    = 7;
+localparam S_RX1    = 8;
+localparam S_TX0    = 9;
+localparam S_TX2    = 10;
+localparam S_SAVE0  = 11;
+localparam S_SAVE1  = 12;
+localparam S_LOAD0  = 13;
+localparam S_LOAD1  = 14;
+localparam S_LOAD2  = 15;
+
+assign inst     = rom_dout[3:0];
+assign inst_high= rom_dout[7:4];
+assign rom_addr = pc_next;
+assign rom_en   = state_next != S_SYNC &&
+                  state_next != S_WAIT &&
+                  state_next != S_HIZ &&
+                  state_next != S_RX0 &&
+                  state_next != S_RX1 &&
+                  state_next != S_TX2 &&
+                  state_next != S_LOAD1 &&
+                  state_next != S_LOAD2;
+
+assign timing_0  = timing == 0 && prescaler == 0;
+assign timing_1  = timing == 1 && prescaler == 0;
+assign timing_rx = timing == 2 && prescaler == 0;
+
+assign sample       = state == S_RX1 && timing_rx;
+assign transmission = state == S_TX2 && timing_0;
+
+// following flags have to be combined with sample
+assign data01  = bitaddr == 16 && (data[3:0] == 4'b0011 || data[3:0] == 4'b1011);
+assign payload = nrzrxct != 6 && bitaddr > 15 && !eop;
+
+assign busy = insth != 14;  // op!=WAIT
+
+wire cond_op_be = eop || (connected && !di) || (!FULL_SPEED && (|dpi));
+
+// branch condition
+always @(posedge clk) begin
+  case (inst_high)
+    0: cond = cond_op_be; // eop || (connected && !di) || (!FULL_SPEED && (|dpi));  // op=BE
+    1: cond = connected;  // op=BC
+    2: cond = nak;  // op=BNAK
+    3: cond = stall;  // op=BSTALL
+    4: cond = wk > 0;  // op=BNZ
+    5: cond = wk == 0;  // op=BZ
+    6: cond = !FULL_SPEED || !full_speed;  // op=BNF
+    7: cond = 1;  // op=BJMP
+    default: cond = 0;
+  endcase
+  if(inst != 9)
+    cond = 1;
+end
+
+// state machine sequential
+always @(posedge clk) begin
+  state <= state_next;
+  pc    <= pc_next;
+end
+
+// state machine combinational
+always @(*) begin
+  pc_step = 2'd1;
+  pc_override = 0;
+  pc_next = 0;
+  if (reset || (&conct)) begin
+    state_next = S_OPCODE;
+    pc_override = 1;
+    pc_next    = 0;
+
+  end else begin
+    state_next = state;
+
+
+    case (state)
+      S_OPCODE: begin
+        case (inst)
+          0: ;  // op=NOP
+          1: state_next = S_LDI0;  // op=LDI
+          2: ;  // op=START
+          3: state_next = S_TX0;  // op=OUT4
+          4: ;
+          5: begin
+            state_next = S_HIZ;
+            pc_step = 2'd0;
+          end  // op=HIZ
+          6: state_next = S_TX0;  // op=OUTB
+          7: begin pc_override = 1; pc_next = wpc[0]; end  // op=RET
+          8: state_next = S_B0;  // op=CALL
+          9: begin
+            state_next = S_BX;  // op=BX
+         end
+          10: state_next = S_LOAD0;  // op=OUTR
+          11: ;  // op=DEC
+          12: state_next = S_SAVE0;  // op=SAVE
+          13: begin
+            state_next = S_RX0;
+            pc_step = 2'd0;
+          end  // op=IN
+          14: begin
+            state_next = S_WAIT;
+            pc_step = 2'd0;
+          end  // op=WAIT
+          15: state_next = S_LOAD0;  // op=LOAD
+          default: ;
+        endcase
+      end
+      S_SYNC: begin
+        if (timing_1)
+          state_next = S_OPCODE;
+        else
+          pc_step = 2'd0;
+      end
+      S_WAIT: begin
+        if (interval_frame)
+          state_next = S_OPCODE;
+        else
+          pc_step = 2'd0;
+      end
+      S_LDI0: state_next = S_OPCODE;
+      S_BX: begin
+        if (cond) begin
+          state_next = S_OPCODE;
+          pc_override = 1;
+          pc_next    = {inst_high, inst, 2'b0};
+//          state_next = S_B0;
+        end else begin
+          state_next = S_OPCODE;
+          pc_step = 2'd1;
+        end
+      end
+      S_B0: begin 
+        state_next = S_OPCODE;
+        pc_override = 1;
+        pc_next    = {inst_high, inst, 2'b0};
+      end
+      S_RX0: begin
+        // dsum == 0 is undefined
+        if (!di && dsum != 0)
+          state_next = S_RX1;
+        else if (timeout)  // timeout
+          state_next = S_SYNC;
+        else
+          pc_step = 2'd0;
+      end
+      S_HIZ: begin
+        pc_step = 2'd0;
+        if (timing_0)
+          state_next = S_SYNC;
+      end
+      S_RX1: begin
+        if (timing_rx && eop)
+          state_next = S_SYNC;
+        else
+          pc_step = 2'd0;
+      end
+      S_TX0: begin
+        state_next = S_TX2;
+        pc_step = 2'd0;
+      end
+      S_TX2: begin
+        if (sadr == 0 && timing_0)
+          state_next = S_OPCODE;
+        else
+          pc_step = 2'd0;
+      end
+      S_SAVE0: state_next = S_SAVE1;
+      S_SAVE1: state_next = S_OPCODE;
+      S_LOAD0: begin
+        state_next = S_LOAD1;
+        pc_step = 2'd0;
+      end
+      S_LOAD1: begin
+        state_next = S_LOAD2;
+        pc_step = 2'd0;
+      end
+      S_LOAD2: begin
+        if (insth == 10) begin  // op=OUTR
+          state_next = S_TX2;
+          pc_step = 2'd0;
+        end else
+          state_next = S_OPCODE;
+      end
+      default: state_next = S_OPCODE;
+    endcase
+  end
+  if (!pc_override)
+    pc_next = pc + {8'b0, pc_step};
+end
+
+always @(posedge clk) begin
+  if (reset || (&conct)) begin
+    conct <= 0;
+    connected <= 0;
+    timing <= 0;
+    prescaler <= 0;
+    bitaddr <= 0;
+    nak <= 0;
+    stall <= 1;
+    eot <= 0;
+    ug <= 0;
+    interval <= 1;
+    delay <= 1;
+    full_speed <= FULL_SPEED;
+    save <= 0;
+    load <= 0;
+    ukpstb <= 0;
+    ukprdy <= 0;
+    ukpstart <= 0;
+
+  end else if (cs) begin
+    // ensure strobe
+    save <= 0;
+    load <= 0;
+    ukpstb <= 0;
+    ukpstart <= 0;
+
+    // div-5 prescaler for low-speed (60MHz -> 12MHz)
+    if (FULL_SPEED && !full_speed)
+      prescaler <= (prescaler == 4) ? 0 : prescaler + 1;
+    else
+      prescaler <= 0;
+
+    // oversampling - 8 for low-speed, 5 for high-speed
+    // dsum == 0 is undefined
+    did <= di;
+    if (!ug && did != di && dsum != 0)
+      timing <= 1;
+    else if (prescaler == 0) begin
+      timing <= timing + 1;
+
+      if (FULL_SPEED && full_speed && timing == 4)
+        timing <= 0;
+    end
+
+    // framing
+    if (interval_frame)
+      interval <= 1;
+    else
+      interval <= interval + 1;
+
+    // inter-packet delay
+    if (!timeout && prescaler == 0)
+      delay <= delay + 1;
+
+    // WDT (data byte valid or connected and NAK)
+    if (ukpstb || (connected && nak))
+      conct <= 0;
+    else if (interval_frame)
+      conct <= conct + 1;
+
+    // state machine register outputs
+    case (state)
+      S_OPCODE: begin
+        insth <= inst;
+        case (inst)
+          0: ;  // op=NOP
+          1: ;  // op=LDI
+          2: begin
+            ukpstart <= 1;
+          end  // op=START
+          3: begin
+            sadr <= 3;
+          end  // op=OUT4
+          4: ;
+          5: ;  // op=HIZ
+          6: begin
+            sadr <= 7;
+          end  // op=OUTB
+          7: begin
+            wpc[0] <= wpc[1];
+          end  // op=RET
+          8: begin
+            wpc[0] <= pc + 2;
+            wpc[1] <= wpc[0];
+          end  // op=CALL
+          9: begin  // op=BX
+            case (inst_high)
+              0: begin
+                if (!cond_op_be && !connected && FULL_SPEED)
+                  full_speed <= dpi[0];
+              end  // op=BE
+              default: ;
+            endcase
+          end
+          10: begin
+            sadr <= 7;
+          end  // op=OUTR
+          11: begin
+            if (wk > 0)
+              wk <= wk - 1;
+          end  // op=DEC
+          12: ;  // op=SAVE
+          13: ;  // op=IN
+          14: ;  // op=WAIT
+          15: ;  // op=LOAD
+          default: ;
+        endcase
+      end
+      S_SYNC: begin
+        if (timing_0)
+          ukprdy <= 0;
+      end
+      S_WAIT: ;
+      S_LDI0: begin
+        wk <= {inst_high,inst};
+      end
+      S_HIZ: begin
+        if (timing_0) begin
+          ug <= 0;
+        end
+      end
+      S_RX0: begin
+        bitaddr <= 0;
+        nak     <= 0;
+        stall   <= 1;
+        eot     <= 0;
+        nrzrxct <= 0;
+        timing  <= 0;
+        ukprdy  <= 0;
+        dis     <= 1;
+      end
+      S_RX1: begin
+        if (timing_rx) begin
+          if (data01) begin
+            wk     <= wk - 1 + 16;  // increase by size of CRC16
+            ukprdy <= 1;            // mark valid packet bytes
+          end else if (payload && wk > 0)
+            wk <= wk - 1;
+          else if (eot) begin
+            ukprdy <= 0;
+            delay  <= 1;
+          end
+        end
+      end
+      S_TX0: begin
+        sb <= {inst_high,inst};
+      end
+      S_TX2: begin
+        delay <= 1;
+      end
+      S_SAVE0: begin
+        addra <= inst;
+      end
+      S_SAVE1: begin
+        addrb <= inst;
+        if (addra == 15) begin
+          connected <= inst != 0;
+          conct     <= 0;
+        end else
+          save <= 1;
+      end
+      S_LOAD0: begin
+        addra <= inst;
+        load  <= 1;
+      end
+      S_LOAD1: ;
+      S_LOAD2: begin
+        wk <= load_data;
+        sb <= load_data;
+      end
+      default: ;
+    endcase
+
+    // Sampling
+    if (sample) begin
+      ug <= 0;
+      dis <= di;
+      eot <= (eop || wk == 0);  // eop or packet length
+      if (bitaddr == 16) begin
+        nak   <= data[3:0] == 4'b1010;
+        stall <= data[3:0] == 4'b1110;
+      end
+      if (nrzrxct != 6 && !(&bitaddr)) begin  // ensure bitaddr won't overflow
+        data[6:0] <= data[7:1];
+        data[7]   <= dis == di;  // testing bit equality
+        bitaddr   <= bitaddr + 1;
+      end
+      if (dis == di)
+        nrzrxct <= nrzrxct + 1;
+      else
+        nrzrxct <= 0;
+      // A stuffed bit holds bitaddr; defer the byte strobe to the next data bit.
+      if (ukprdy && nrzrxct != 6 && bitaddr[2:0] == 3'b000) begin
+        ukpdat <= data;
+        if (wk >= 15)  // ignore last two bytes (CRC of last part-packet)
+          ukpstb <= 1;
+      end
+    end
+
+    // Transmission
+    if (transmission) begin
+      ug <= 1;
+      if (!ug)  // clear nrztxct when packet is initiated
+        nrztxct <= 0;
+      else if (dbit)
+        nrztxct <= nrztxct + 1;
+      else
+        nrztxct <= 0;
+      if (insth == 6 || insth == 10) begin  // op=OUTB, op=OUTR
+        if (nrztxct != 6) begin
+          up <= dbit ?  up : ~up;
+          um <= dbit ? ~up :  up;
+        end else begin
+          up <= ~up;
+          um <= up;
+          nrztxct <= 0;
+        end
+      end else begin  // op=OUT4
+        up <= sb[{sadr[2] | ~polarity, sadr[1:0]}];
+        um <= sb[{sadr[2] |  polarity, sadr[1:0]}];
+      end
+      if (nrztxct != 6 && sadr > 0)
+        sadr <= sadr - 1;
+    end
+  end
+end
+
+endmodule
+`default_nettype wire
+// vim:ts=2 sw=2 tw=120 et

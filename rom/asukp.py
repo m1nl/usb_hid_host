@@ -108,10 +108,10 @@ def main():
                 print(f"pc={pc:03x}\topcode={opcode}")
                 code = instructions[opcode]
                 if code in [16, 17, 18, 19, 20, 21, 22, 23]:  # bX
-                    pc += 4
-                elif code in [1, 3, 6, 8, 12]:  # instructions with operands
+                    pc += 2
+                elif code in [12]:  # instructions with operands
                     pc += 3
-                elif code in [10, 15]:
+                elif code in [1,3,6, 8, 10, 15]:
                     pc += 2
                 else:
                     pc += 1
@@ -160,8 +160,8 @@ def main():
             opcode = tokens[0]
             code = instructions[opcode]
             if code in [16, 17, 18, 19, 20, 21, 22, 23]:
-                rom.append(instructions["bx"])
-                rom.append(code - 16)
+                rom.append(((code - 16) << 4) | instructions["bx"])
+#                rom.append(0x50) #((code - 16) << 4) | (code - 16))
             else:
                 rom.append(code)
 
@@ -188,17 +188,19 @@ def main():
             elif code in [1, 3, 6]:  # ldi/out4/outb/outr with immediate
                 bytes_str = format_instruction(code, tokens[1:])
                 value = int(tokens[1], 16) if tokens[1].startswith("0x") else int(tokens[1])
-                rom.append(value & 0x0F)
-                rom.append((value >> 4) & 0x0F)
-                pc += 3
+                rom.append(value & 0xff)
+#                rom.append(value & 0x0F)
+#                rom.append((value >> 4) & 0x0F)
+                pc += 2
 
             elif code in [8, 16, 17, 18, 19, 20, 21, 22, 23]:  # jumps
                 label = tokens[1]
                 address = labels[label] >> 2
                 bytes_str = format_instruction(code, [address])
-                rom.append(address & 0x0F)
-                rom.append((address >> 4) & 0x0F)
-                pc += 3 if code in [8] else 4
+                rom.append(address & 0xff)
+#                rom.append(address & 0x0F)
+#                rom.append((address >> 4) & 0x0F)
+                pc += 2 if code in [8] else 2
 
             else:
                 bytes_str = format_instruction(code)
