@@ -4,6 +4,7 @@ SIM ?= verilator
 
 VERILOG_SOURCES += $(PWD)/../rtl/usb_hid_host.v
 VERILOG_SOURCES += $(PWD)/../rtl/ukp.v
+VERILOG_SOURCES += $(PWD)/../rtl/hid.v
 VERILOG_SOURCES += $(PWD)/../rtl/usb_hid_host_rom.v
 VERILOG_SOURCES += $(PWD)/usb_hid_host_tb_top.v
 

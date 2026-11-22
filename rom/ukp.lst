@@ -19,6 +19,9 @@ Address  Code    Source
 ; SPDX-License-Identifier: Apache-2.0
 ; ---------------------------------------------------------------------------
 
+; FIXME - need to handle reset and enumeration without blocking other ports.
+; Will need a state machine, which will probably involve a comparison opcode.
+
 0000              cstart:
 ; ---- start with high impedance
 0000    5             hiz
@@ -27,30 +30,30 @@ Address  Code    Source
 0001    f d           load 13
 0003    0
 0004              cstart2:
-0004    e             wait
-0005    9 1 c 2       bc connected
-0007    9 0 1 0       be cstart2
-
+0004    10        	nextport
+0005    e             wait
+0006    19 c 2        bc connected
+0008    09 0 0        be cstart
 ; ---- wait 200ms after device attached
-0009    c f 0         save 15 0             ; disconnected, reset watchdog
-000c    1 8 c         ldi 200
-000e    0 0
+000a    c f 0         save 15 0             ; disconnected, reset watchdog
+000d    1 8 c         ldi 200
+000f    0
 0010              w200ms:
 0010    e             wait
 0011    b             dec
-0012    9 4 4 0       bnz w200ms
+0012    49 4 0        bnz w200ms
 
 ; ---- enumeration sequence
 0014    8 3 3         call reset            ; reset device
 
 ; GET_DESCRIPTOR (Device, 0)
-0016    8 f a         call setup_frame00
+0016    8 0 b         call setup_frame00
 0018    8 2 4         call get_device
 001a    1 0 8         ldi 128               ; receive 16 bytes of data from device
 001c    2             start                 ; mark start of read transaction
 
 ; IN(0,0), ACK(), device descriptor
-001d    8 7 a         call read_control00
+001d    8 8 a         call read_control00
 ; the buffer wraps, start reading from byte 8
 001f    c 0 0         save 0 0              ; idVendor lsb
 0022    c 1 1         save 1 1              ; idVendor msb
@@ -59,13 +62,13 @@ Address  Code    Source
 002b    8 8 3         call status_read00    ; complete control read after saving descriptor bytes
 
 ; GET_DESCRIPTOR (Configuration, 0)
-002d    8 f a         call setup_frame00
+002d    8 0 b         call setup_frame00
 002f    8 a 4         call get_config
 0031    1 0 9         ldi 144               ; receive up to 18 bytes of data from device
 0033    2             start                 ; mark start of read transaction
 
 ; IN(0,0), ACK(), configuration descriptor
-0034    8 7 a         call read_control00
+0034    8 8 a         call read_control00
 ; the buffer wraps, start reading from byte 14
 0036    c 4 6         save 4 6               ; interface class
 0039    c 5 7         save 5 7               ; interface sub-class
@@ -74,22 +77,22 @@ Address  Code    Source
 
 ; if the device is unsupported or DFU, go to start to make it timeout
 0041    f e           load 14
-0043    9 5 0 0       bz cstart
+0043    59 0 0        bz cstart
 
 ; ---- initialization sequence
 0045    8 3 3         call reset            ; reset device again
 
 ; SET_ADDRESS (0, 1)
-0047    8 f a         call setup_frame00
+0047    8 0 b         call setup_frame00
 0049    8 2 5         call set_address
 
 ; IN(0,0), ACK()
 004b    0
 004c              wait_set_address:
-004c    8 3 b         call frame
+004c    8 f 9         call frame
 004e    8 4 9         call in00
 0050    8 7 8         call rcvdt
-0052    9 2 3 1       bnak wait_set_address
+0052    29 3 1        bnak wait_set_address
 0054    8 d 9         call sendack
 
 ; SET_ADDRESS recovery: the first wait may cover only a partial frame.
@@ -97,34 +100,34 @@ Address  Code    Source
 ; to allow at least 2ms after the status ACK, maintaining SOF/keep-alive traffic.
 0056    0 0
 0058              address_recovery:
-0058    8 3 b         call frame
-005a    8 3 b         call frame
+0058    8 f 9         call frame
+005a    8 f 9         call frame
 
 ; SET_CONFIGURATION (1, 1)
-005c    8 1 b         call setup_frame10
+005c    8 2 b         call setup_frame10
 005e    8 a 5         call set_config
 
 ; IN(1,0), ACK()
 0060    1 0 4         ldi 64
-0062    8 3 a         call control_in10
-0064    9 3 1 3       bstall connerr        ; mandatory configuration request
+0062    8 4 a         call control_in10
+0064    39 1 3        bstall connerr        ; mandatory configuration request
 
 ; skip HID initialization for Xbox 360-compatbile controllers
 0066    f c           load 12
-0068    9 4 4 2       bnz xinput_init
+0068    49 4 2        bnz xinput_init
 
 ; SET_IDLE (1, 0)
-006a    8 1 b         call setup_frame10
+006a    8 2 b         call setup_frame10
 006c    8 2 6         call set_idle
 
 ; IN(1,0), ACK()
 006e    1 0 4         ldi 64
-0070    8 3 a         call control_in10
+0070    8 4 a         call control_in10
 
 
 ; Read the first nine report-descriptor bytes; contents remain unused.
 ; GET_DESCRIPTOR (HID, 1, 0)
-0072    8 1 b         call setup_frame10
+0072    8 2 b         call setup_frame10
 0074    8 2 7         call get_hid_report
 0076    1 8 4         ldi 72                ; receive 9 bytes of data from device
 0078    2             start                 ; mark start of read transaction
@@ -132,29 +135,29 @@ Address  Code    Source
 ; IN(1,0), ACK() - read but ignore contents
 0079    0 0 0
 007c              read_get_hid_report:
-007c    8 3 a         call control_in10
-007e    9 3 1 2       bstall get_hid_report_ready
-0080    9 4 f 1       bnz read_get_hid_report
+007c    8 4 a         call control_in10
+007e    39 1 2        bstall get_hid_report_ready
+0080    49 f 1        bnz read_get_hid_report
 0082    8 d 3         call status_read10
 0084              get_hid_report_ready:
 
 
 ; SET_PROTOCOL (1, 0)
-0084    8 1 b         call setup_frame10
+0084    8 2 b         call setup_frame10
 0086    8 a 6         call set_protocol
 
 ; IN(1,0), ACK()
 0088    1 0 4         ldi 64
-008a    8 3 a         call control_in10
+008a    8 4 a         call control_in10
 
-008c    9 7 a 2       bjmp init_finished
+008c    79 a 2        bjmp init_finished
 
 008e    0 0
 0090              xinput_init:
 ; huge thanks to Jakob
 ; ref: https://jakob.space/blog/sorry-guys-i-have-to-troubleshoot-my-usb-drivers-before-i-can-play.html
 ; XINPUT_LED (1)
-0090    8 3 b         call frame
+0090    8 f 9         call frame
 0092    8 1 9         call out1x
 0094    8 a 7         call xinput_led
 
@@ -162,7 +165,7 @@ Address  Code    Source
 ; require this message to finish initialization
 ; ref: linux/drivers/input/joystick/xpad.c
 ; XINPUT_INIT (1)
-0096    8 1 b         call setup_frame10
+0096    8 2 b         call setup_frame10
 0098    8 f 7         call xinput_magic
 009a    1 0 a         ldi 160               ; receive 20 bytes of data from device
 009c    2             start                 ; mark start of read transaction
@@ -170,9 +173,9 @@ Address  Code    Source
 ; IN(1,0), ACK() - read but ignore contents
 009d    0 0 0
 00a0              read_xinput_magic:
-00a0    8 3 a         call control_in10
-00a2    9 3 a 2       bstall xinput_magic_ready
-00a4    9 4 8 2       bnz read_xinput_magic
+00a0    8 4 a         call control_in10
+00a2    39 a 2        bstall xinput_magic_ready
+00a4    49 8 2        bnz read_xinput_magic
 
 
 00a6    0 0
@@ -181,27 +184,27 @@ Address  Code    Source
 ; ---- initialization finished
 00a8              init_finished:
 00a8    c f 1         save 15 1             ; connected
-00ab    9 7 0 0       bjmp cstart
+00ab    79 0 0        bjmp cstart
 
 ; ---- interrupt polling
 00ad    0 0 0
 00b0              connected:
-00b0    8 f 9         call sof
+00b0    8 0 a         call sof
 00b2    b             dec
-00b3    9 4 1 0       bnz cstart2
+00b3    49 1 0        bnz cstart2
 00b5    2             start                 ; mark start of read transaction
 00b6    8 a 9         call in1x
 00b8    1 0 8         ldi 128               ; receive up to 16 bytes of HID report
 00ba    8 8 8         call rcvdt2
-00bc    9 2 0 0       bnak cstart
+00bc    29 0 0        bnak cstart
 00be    8 d 9         call sendack
-00c0    9 7 0 0       bjmp cstart
+00c0    79 0 0        bjmp cstart
 
 ; ---- disconnect and jump start
 00c2    0 0
 00c4              connerr:
 00c4    c f 0         save 15 0             ; disconnected
-00c7    9 7 0 0       bjmp cstart
+00c7    79 0 0        bjmp cstart
 
 ; ---- subroutines
 00c9    0 0 0
@@ -213,16 +216,16 @@ Address  Code    Source
 00d0              loop_reset:
 00d0    e             wait
 00d1    b             dec
-00d2    9 4 4 3       bnz loop_reset
+00d2    49 4 3        bnz loop_reset
 00d4    5             hiz
 
 ; ---- wait 40ms
 00d5    1 8 2         ldi 40
 00d7    0
 00d8              w40ms:
-00d8    8 3 b         call frame
+00d8    8 f 9         call frame
 00da    b             dec
-00db    9 4 6 3       bnz w40ms
+00db    49 6 3        bnz w40ms
 00dd    7             ret
 
 ; OUT status stage for control reads made before SET_ADDRESS.
@@ -230,29 +233,29 @@ Address  Code    Source
 ; Keep calls at most two deep, matching the UKP return stack.
 00de    0 0
 00e0              status_read00:
-00e0    8 3 b         call frame
+00e0    8 f 9         call frame
 00e2    6 0 8         outb 0x80             ; SYNC
 00e4    6 1 e         outb 0xe1             ; PID=OUT
 00e6    6 0 0         outb 0x00             ; ADDR:ENDP=0:0
 00e8    6 0 1         outb 0x10             ; + CRC5
 00ea    3 3 0         out4 0x03             ; EOP
 00ec    5             hiz
-00ed    8 b a         call status_zlp
-00ef    9 2 8 3       bnak status_read00    ; busy: retry the same DATA1 status transaction
-00f1    9 3 1 3       bstall connerr        ; STALL or receive timeout: restart enumeration
+00ed    8 c a         call status_zlp
+00ef    29 8 3        bnak status_read00    ; busy: retry the same DATA1 status transaction
+00f1    39 1 3        bstall connerr        ; STALL or receive timeout: restart enumeration
 00f3    7             ret
 
 00f4              status_read10:
-00f4    8 3 b         call frame
+00f4    8 f 9         call frame
 00f6    6 0 8         outb 0x80             ; SYNC
 00f8    6 1 e         outb 0xe1             ; PID=OUT
 00fa    6 1 0         outb 0x01             ; ADDR:ENDP=1:0
 00fc    6 8 e         outb 0xe8             ; + CRC5
 00fe    3 3 0         out4 0x03             ; EOP
 0100    5             hiz
-0101    8 b a         call status_zlp
-0103    9 2 d 3       bnak status_read10    ; busy: retry the same DATA1 status transaction
-0105    9 3 1 3       bstall connerr        ; STALL or receive timeout: restart enumeration
+0101    8 c a         call status_zlp
+0103    29 d 3        bnak status_read10    ; busy: retry the same DATA1 status transaction
+0105    39 1 3        bstall connerr        ; STALL or receive timeout: restart enumeration
 0107    7             ret
 0108              get_device:               ; get device descriptor of (0,0)  get device descriptor of (0,0)
 0108    6 0 8         outb 0x80             ; SYNC
@@ -269,7 +272,7 @@ Address  Code    Source
 011e    6 4 9         outb 0x94
 0120    3 3 0         out4 0x03             ; EOP
 0122    5             hiz
-0123    9 7 7 8       bjmp rcvdt
+0123    79 7 8        bjmp rcvdt
 
 0125    0 0 0
 0128              get_config:               ; get config descriptor of (0,0)  get config descriptor of (0,0)
@@ -287,7 +290,7 @@ Address  Code    Source
 013e    6 4 f         outb 0xf4
 0140    3 3 0         out4 0x03             ; EOP
 0142    5             hiz
-0143    9 7 7 8       bjmp rcvdt
+0143    79 7 8        bjmp rcvdt
 
 0145    0 0 0
 0148              set_address:              ; set address of device 0 to 1  set address of device 0 to 1
@@ -305,7 +308,7 @@ Address  Code    Source
 015e    6 5 2         outb 0x25
 0160    3 3 0         out4 0x03
 0162    5             hiz
-0163    9 7 7 8       bjmp rcvdt
+0163    79 7 8        bjmp rcvdt
 
 0165    0 0 0
 0168              set_config:               ; set active configuration of device 1 to 1 (default config)  set active configuration of device 1 to 1 (default config)
@@ -323,7 +326,7 @@ Address  Code    Source
 017e    6 5 2         outb 0x25
 0180    3 3 0         out4 0x03
 0182    5             hiz
-0183    9 7 7 8       bjmp rcvdt
+0183    79 7 8        bjmp rcvdt
 
 0185    0 0 0
 0188              set_idle:
@@ -341,7 +344,7 @@ Address  Code    Source
 019e    6 0 2         outb 0x20
 01a0    3 3 0         out4 0x03             ; EOP
 01a2    5             hiz
-01a3    9 7 7 8       bjmp rcvdt
+01a3    79 7 8        bjmp rcvdt
 
 01a5    0 0 0
 01a8              set_protocol:
@@ -359,7 +362,7 @@ Address  Code    Source
 01be    6 0 e         outb 0xe0
 01c0    3 3 0         out4 0x03             ; EOP
 01c2    5             hiz
-01c3    9 7 7 8       bjmp rcvdt
+01c3    79 7 8        bjmp rcvdt
 
 01c5    0 0 0
 01c8              get_hid_report:
@@ -377,7 +380,7 @@ Address  Code    Source
 01de    6 f 0         outb 0x0f
 01e0    3 3 0         out4 0x03             ; EOP
 01e2    5             hiz
-01e3    9 7 7 8       bjmp rcvdt
+01e3    79 7 8        bjmp rcvdt
 
 01e5    0 0 0
 01e8              xinput_led:
@@ -390,7 +393,7 @@ Address  Code    Source
 01f4    6 e c         outb 0xce
 01f6    3 3 0         out4 0x03             ; EOP
 01f8    5             hiz
-01f9    9 7 7 8       bjmp rcvdt
+01f9    79 7 8        bjmp rcvdt
 
 01fb    0
 01fc              xinput_magic:
@@ -408,7 +411,7 @@ Address  Code    Source
 0212    6 8 6         outb 0x68
 0214    3 3 0         out4 0x03             ; EOP
 0216    5             hiz
-0217    9 7 7 8       bjmp rcvdt
+0217    79 7 8        bjmp rcvdt
 
 0219    0 0 0
 021c              rcvdt:
@@ -419,7 +422,7 @@ Address  Code    Source
 0221    0 0 0
 0224              rcvdt_eop:
 0224    5             hiz
-0225    9 0 9 8       be rcvdt_eop          ; wait for line idle
+0225    09 9 8        be rcvdt_eop          ; wait for line idle
 0227    5             hiz                   ; ensure delay before next transaction
 0228    7             ret
 
@@ -485,67 +488,65 @@ Address  Code    Source
 027a    5             hiz
 027b    7             ret
 
-027c              sof:
-027c    9 0 1 3       be connerr
-027e    9 6 2 a       bnf keep_alive
-0280    6 0 8         outb 0x80
-0282    6 5 a         outb 0xa5
-0284    6 0 0         outb 0x00
-0286    6 0 1         outb 0x10
-0288              keep_alive:
-0288    3 3 0         out4 0x03             ; low-speed keep-alive
-028a    5             hiz
-028b    7             ret
+027c              frame:
+027c    e             wait	; fall through into SoF
+027d    0 0 0
+0280              sof:
+0280    09 1 3        be connerr
+0282    69 3 a        bnf keep_alive
+0284    6 0 8         outb 0x80
+0286    6 5 a         outb 0xa5
+0288    6 0 0         outb 0x00
+028a    6 0 1         outb 0x10
+028c              keep_alive:
+028c    3 3 0         out4 0x03             ; low-speed keep-alive
+028e    5             hiz
+028f    7             ret
 
-028c              control_in10:
-028c    8 3 b         call frame
-028e    8 7 9         call in10
-0290    8 8 8         call rcvdt2
-0292    9 2 3 a       bnak control_in10
-0294    9 3 6 a       bstall control_in10_ready
-0296    8 d 9         call sendack
-0298              control_in10_ready:
-0298    7             ret
+0290              control_in10:
+0290    8 f 9         call frame
+0292    8 7 9         call in10
+0294    8 8 8         call rcvdt2
+0296    29 4 a        bnak control_in10
+0298    39 7 a        bstall control_in10_ready
+029a    8 d 9         call sendack
+029c              control_in10_ready:
+029c    7             ret
 
-0299    0 0 0
-029c              read_control00:
-029c    8 3 b         call frame
-029e    8 4 9         call in00
-02a0    8 8 8         call rcvdt2
-02a2    9 2 7 a       bnak read_control00
-02a4    9 3 1 3       bstall connerr
-02a6    8 d 9         call sendack
-02a8    9 4 7 a       bnz read_control00
-02aa    7             ret
+029d    0 0 0
+02a0              read_control00:
+02a0    8 f 9         call frame
+02a2    8 4 9         call in00
+02a4    8 8 8         call rcvdt2
+02a6    29 8 a        bnak read_control00
+02a8    39 1 3        bstall connerr
+02aa    8 d 9         call sendack
+02ac    49 8 a        bnz read_control00
+02ae    7             ret
 
 ; Shared control-read status data packet, following an OUT token to endpoint 0.
 ; The caller checks the handshake flags for ACK, NAK retry, or STALL/timeout.
-02ab    0
-02ac              status_zlp:
-02ac    6 0 8         outb 0x80             ; SYNC
-02ae    6 b 4         outb 0x4b             ; PID=DATA1, zero-length payload
-02b0    6 0 0         outb 0x00             ; CRC16 of empty payload, low byte
-02b2    6 0 0         outb 0x00             ; CRC16 high byte
-02b4    3 3 0         out4 0x03             ; EOP
-02b6    5             hiz                   ; release bus for the device handshake
-02b7    9 7 7 8       bjmp rcvdt            ; receive handshake; tail jump preserves return stack
+02af    0
+02b0              status_zlp:
+02b0    6 0 8         outb 0x80             ; SYNC
+02b2    6 b 4         outb 0x4b             ; PID=DATA1, zero-length payload
+02b4    6 0 0         outb 0x00             ; CRC16 of empty payload, low byte
+02b6    6 0 0         outb 0x00             ; CRC16 high byte
+02b8    3 3 0         out4 0x03             ; EOP
+02ba    5             hiz                   ; release bus for the device handshake
+02bb    79 7 8        bjmp rcvdt            ; receive handshake; tail jump preserves return stack
 
-02b9    0 0 0
-02bc              setup_frame00:
-02bc    8 3 b         call frame
-02be    8 b 8         call setup00
-02c0    7             ret
+02bd    0 0 0
+02c0              setup_frame00:
+02c0    8 f 9         call frame
+02c2    8 b 8         call setup00
+02c4    7             ret
 
-02c1    0 0 0
-02c4              setup_frame10:
-02c4    8 3 b         call frame
-02c6    8 e 8         call setup10
-02c8    7             ret
+02c5    0 0 0
+02c8              setup_frame10:
+02c8    8 f 9         call frame
+02ca    8 e 8         call setup10
+02cc    7             ret
 
-02c9    0 0 0
-02cc              frame:
-02cc    e             wait
-02cd    9 7 f 9       bjmp sof
-
-02cf    0
+02cd    0 0 0
 02d0              prgend:

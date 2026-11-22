@@ -21,36 +21,39 @@
 `timescale 1ns / 1ps
 
 module ukp #(
+  parameter PORTS = 2,
   parameter FULL_SPEED = 1
 ) (
   input wire clk,
   input wire reset,
   input wire cs,
 
-  input  wire usb_dm_i, usb_dp_i, // USB D- and D+
-  output wire usb_dm_o, usb_dp_o, // USB D- and D+
-  output wire usb_oe,             // USB OE
+  input  wire [PORTS-1:0] usb_dm_i, usb_dp_i, // USB D- and D+
+  output wire [PORTS-1:0] usb_dm_o, usb_dp_o, // USB D- and D+
+  output wire [PORTS-1:0] usb_oe,             // USB OE
 
-  output reg        ukprdy,   // data frame is outputing
-  output reg        ukpstb,   // strobe for a byte within the frame
-  output reg        ukpstart, // marks start of read transaction
+  output reg  [PORTS-1:0] ukprdy,   // data frame is outputing
+  output reg  [PORTS-1:0] ukpstb,   // strobe for a byte within the frame
+  output reg  [PORTS-1:0] ukpstart, // marks start of read transaction
   output reg  [7:0] ukpdat,   // output data when ukpstb = 1
 
   output reg  [3:0] addra,
   output reg  [3:0] addrb,
-  output reg        save,
-  output reg        load,
+  output reg  [PORTS-1:0] save,
+  output reg  [PORTS-1:0] load,
   input  wire [7:0] load_data,
 
   output wire [9:0] rom_addr,
   input  wire [7:0] rom_dout,
   output wire       rom_en,
 
-  output reg  connected,
-  output reg  full_speed,
-  output wire connerr,
-  output wire busy
+  output reg  [PORTS-1:0] connected,
+  output reg  [PORTS-1:0] full_speed,
+  output wire [PORTS-1:0] connerr,
+  output wire [PORTS-1:0] busy
 );
+
+reg [$clog2(PORTS):0] port = 0;
 
 // input filter parameters
 localparam RX_FILTER  = 3;  // last 3 samples
@@ -69,7 +72,7 @@ wire       dbit;
 wire       timing_0, timing_1, timing_rx;
 
 reg  [3:0] insth;  // current instruction
-reg  [7:0] wk;  // W register
+reg  [7:0] wk [PORTS-1:0];  // W register
 reg  [7:0] sb;  // out value
 reg  [2:0] sadr;  // out4 / outb write ptr
 reg  [7:0] data;  // received data
@@ -79,7 +82,7 @@ reg  [2:0] timing;  // T register (0~7)
 reg  [2:0] prescaler;  // clock prescaler for low-speed
 reg [15:0] interval = 1;  // frame interval counter
 reg  [7:0] delay    = 1;  // inter-packet delay counter
-reg  [9:0] conct;  // watchdog counter
+reg  [9:0] conct [PORTS-1:0];  // watchdog counter
 
 reg eop, ug, up, um, did, dis, cond, eot, nak, stall;
 
@@ -102,16 +105,23 @@ wire interval_frame = interval == (FULL_SPEED ? 60000 : 12000);
 `ifdef VERILATOR
 wire timeout = 0;
 `else
-wire timeout = delay >= (FULL_SPEED && full_speed ? 90 : 144);  // 18 x bit time
+wire timeout = delay >= (FULL_SPEED && full_speed[port] ? 90 : 144);  // 18 x bit time
 `endif
 
-assign polarity = full_speed;
+assign polarity = full_speed[port];
 
-assign usb_dp_o = up;
-assign usb_dm_o = um;
-assign usb_oe   = ug;
+//input mux
+wire usb_dm_in = usb_dm_i[port];
+wire usb_dp_in = usb_dp_i[port];
 
-assign connerr = (&conct) && (di || connected);
+// Output mux
+genvar p;
+for (p=0;p<PORTS;++p) begin : phyloop
+  assign usb_dp_o[p] = port==p ? up : 1'b0;
+  assign usb_dm_o[p] = port==p ? um : 1'b0;
+  assign usb_oe[p]   = port==p ? ug : 1'b0;
+  assign connerr[p] = (&conct[p]) && (di || connected[p]);  
+end
 
 integer i;
 
@@ -125,8 +135,8 @@ always @(*) begin
 end
 
 always @(posedge clk) begin
-  dpi <= {dpi[RX_FILTER-2:0], usb_dp_i};
-  dmi <= {dmi[RX_FILTER-2:0], usb_dm_i};
+  dpi <= {dpi[RX_FILTER-2:0], usb_dp_in};
+  dmi <= {dmi[RX_FILTER-2:0], usb_dm_in};
 
   dsum <= sum;
   eop  <= dpi[EOP_FILTER-1:0] == dmi[EOP_FILTER-1:0];
@@ -178,18 +188,18 @@ assign payload = nrzrxct != 6 && bitaddr > 15 && !eop;
 
 assign busy = insth != 14;  // op!=WAIT
 
-wire cond_op_be = eop || (connected && !di) || (!FULL_SPEED && (|dpi));
+wire cond_op_be = eop || (connected[port] && !di) || (!FULL_SPEED && (|dpi));
 
 // branch condition
 always @(posedge clk) begin
   case (inst_high)
     0: cond = cond_op_be; // eop || (connected && !di) || (!FULL_SPEED && (|dpi));  // op=BE
-    1: cond = connected;  // op=BC
+    1: cond = connected[port];  // op=BC
     2: cond = nak;  // op=BNAK
     3: cond = stall;  // op=BSTALL
-    4: cond = wk > 0;  // op=BNZ
-    5: cond = wk == 0;  // op=BZ
-    6: cond = !FULL_SPEED || !full_speed;  // op=BNF
+    4: cond = wk[port] > 0;  // op=BNZ
+    5: cond = wk[port] == 0;  // op=BZ
+    6: cond = !FULL_SPEED || !full_speed[port];  // op=BNF
     7: cond = 1;  // op=BJMP
     default: cond = 0;
   endcase
@@ -208,7 +218,7 @@ always @(*) begin
   pc_step = 2'd1;
   pc_override = 0;
   pc_next = 0;
-  if (reset || (&conct)) begin
+  if (reset || (&conct[port])) begin
     state_next = S_OPCODE;
     pc_override = 1;
     pc_next    = 0;
@@ -333,10 +343,10 @@ always @(*) begin
     pc_next = pc + {8'b0, pc_step};
 end
 
+integer tp; // Timeout port
+
 always @(posedge clk) begin
-  if (reset || (&conct)) begin
-    conct <= 0;
-    connected <= 0;
+  if (reset) begin
     timing <= 0;
     prescaler <= 0;
     bitaddr <= 0;
@@ -346,22 +356,15 @@ always @(posedge clk) begin
     ug <= 0;
     interval <= 1;
     delay <= 1;
-    full_speed <= FULL_SPEED;
-    save <= 0;
-    load <= 0;
-    ukpstb <= 0;
-    ukprdy <= 0;
-    ukpstart <= 0;
-
   end else if (cs) begin
     // ensure strobe
-    save <= 0;
-    load <= 0;
+    save <= 2'b00;
+    load <= 2'b00;
     ukpstb <= 0;
     ukpstart <= 0;
 
     // div-5 prescaler for low-speed (60MHz -> 12MHz)
-    if (FULL_SPEED && !full_speed)
+    if (FULL_SPEED && !full_speed[port])
       prescaler <= (prescaler == 4) ? 0 : prescaler + 1;
     else
       prescaler <= 0;
@@ -374,7 +377,7 @@ always @(posedge clk) begin
     else if (prescaler == 0) begin
       timing <= timing + 1;
 
-      if (FULL_SPEED && full_speed && timing == 4)
+      if (FULL_SPEED && full_speed[port] && timing == 4)
         timing <= 0;
     end
 
@@ -389,20 +392,30 @@ always @(posedge clk) begin
       delay <= delay + 1;
 
     // WDT (data byte valid or connected and NAK)
-    if (ukpstb || (connected && nak))
-      conct <= 0;
+    if (ukpstb[port] || (connected[port] && nak))
+      conct[port] <= 0;
     else if (interval_frame)
-      conct <= conct + 1;
+      conct[port] <= conct[port] + 1;
 
     // state machine register outputs
     case (state)
       S_OPCODE: begin
         insth <= inst;
         case (inst)
-          0: ;  // op=NOP
+          0: begin  // op=NOP, NEXTPORT
+            case (inst_high)
+              1: begin  // NEXTPORT
+                if(port == PORTS-1)
+                  port <= 0;
+                else
+                  port <= port + 1;
+              end
+              default: ;
+            endcase
+          end
           1: ;  // op=LDI
           2: begin
-            ukpstart <= 1;
+            ukpstart[port] <= 1;
           end  // op=START
           3: begin
             sadr <= 3;
@@ -422,8 +435,8 @@ always @(posedge clk) begin
           9: begin  // op=BX
             case (inst_high)
               0: begin
-                if (!cond_op_be && !connected && FULL_SPEED)
-                  full_speed <= dpi[0];
+                if (!cond_op_be && !connected[port] && FULL_SPEED)
+                  full_speed[port] <= dpi[0];
               end  // op=BE
               default: ;
             endcase
@@ -432,8 +445,8 @@ always @(posedge clk) begin
             sadr <= 7;
           end  // op=OUTR
           11: begin
-            if (wk > 0)
-              wk <= wk - 1;
+            if (wk[port] > 0)
+              wk[port] <= wk[port] - 1;
           end  // op=DEC
           12: ;  // op=SAVE
           13: ;  // op=IN
@@ -444,11 +457,11 @@ always @(posedge clk) begin
       end
       S_SYNC: begin
         if (timing_0)
-          ukprdy <= 0;
+          ukprdy[port] <= 0;
       end
       S_WAIT: ;
       S_LDI0: begin
-        wk <= {inst_high,inst};
+        wk[port] <= {inst_high,inst};
       end
       S_HIZ: begin
         if (timing_0) begin
@@ -468,12 +481,12 @@ always @(posedge clk) begin
       S_RX1: begin
         if (timing_rx) begin
           if (data01) begin
-            wk     <= wk - 1 + 16;  // increase by size of CRC16
-            ukprdy <= 1;            // mark valid packet bytes
-          end else if (payload && wk > 0)
-            wk <= wk - 1;
+            wk[port]     <= wk[port] - 1 + 16;  // increase by size of CRC16
+            ukprdy[port] <= 1;            // mark valid packet bytes
+          end else if (payload && wk[port] > 0)
+            wk[port] <= wk[port] - 1;
           else if (eot) begin
-            ukprdy <= 0;
+            ukprdy[port] <= 0;
             delay  <= 1;
           end
         end
@@ -490,18 +503,18 @@ always @(posedge clk) begin
       S_SAVE1: begin
         addrb <= inst;
         if (addra == 15) begin
-          connected <= inst != 0;
-          conct     <= 0;
+          connected[port] <= inst != 0;
+          conct[port]     <= 0;
         end else
-          save <= 1;
+          save[port] <= 1;
       end
       S_LOAD0: begin
         addra <= inst;
-        load  <= 1;
+        load[port]  <= 1;
       end
       S_LOAD1: ;
       S_LOAD2: begin
-        wk <= load_data;
+        wk[port] <= load_data;
         sb <= load_data;
       end
       default: ;
@@ -511,7 +524,7 @@ always @(posedge clk) begin
     if (sample) begin
       ug <= 0;
       dis <= di;
-      eot <= (eop || wk == 0);  // eop or packet length
+      eot <= (eop || wk[port] == 0);  // eop or packet length
       if (bitaddr == 16) begin
         nak   <= data[3:0] == 4'b1010;
         stall <= data[3:0] == 4'b1110;
@@ -526,10 +539,10 @@ always @(posedge clk) begin
       else
         nrzrxct <= 0;
       // A stuffed bit holds bitaddr; defer the byte strobe to the next data bit.
-      if (ukprdy && nrzrxct != 6 && bitaddr[2:0] == 3'b000) begin
+      if (ukprdy[port] && nrzrxct != 6 && bitaddr[2:0] == 3'b000) begin
         ukpdat <= data;
-        if (wk >= 15)  // ignore last two bytes (CRC of last part-packet)
-          ukpstb <= 1;
+        if (wk[port] >= 15)  // ignore last two bytes (CRC of last part-packet)
+          ukpstb[port] <= 1;
       end
     end
 
@@ -559,6 +572,19 @@ always @(posedge clk) begin
         sadr <= sadr - 1;
     end
   end
+  
+  for(tp=0;tp<PORTS;++tp) begin : timeoutloop
+    if (reset | (&conct[tp])) begin
+      conct[tp] <= 0;
+      connected[tp] <= 0;
+      full_speed[tp] <= FULL_SPEED;
+      save[tp] <= 1'b0;
+      load[tp] <= 1'b0;
+      ukpstb[tp] <= 1'b0;
+      ukprdy[tp] <= 1'b0;
+      ukpstart[tp] <= 1'b0;
+    end
+  end  
 end
 
 endmodule

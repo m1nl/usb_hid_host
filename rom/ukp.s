@@ -17,6 +17,9 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; ---------------------------------------------------------------------------
 
+; FIXME - need to handle reset and enumeration without blocking other ports.
+; Will need a state machine, which will probably involve a comparison opcode.
+
 cstart:
 ; ---- start with high impedance
     hiz
@@ -24,10 +27,10 @@ cstart:
 ; ---- set interrupt transfer interval
     load 13
 cstart2:
+	nextport
     wait
     bc connected
-    be cstart2
-
+    be cstart
 ; ---- wait 200ms after device attached
     save 15 0             ; disconnected, reset watchdog
     ldi 200
@@ -458,6 +461,8 @@ sendack:
     hiz
     ret
 
+frame:
+    wait	; fall through into SoF
 sof:
     be connerr
     bnf keep_alive
@@ -510,9 +515,5 @@ setup_frame10:
     call frame
     call setup10
     ret
-
-frame:
-    wait
-    bjmp sof
 
 prgend:

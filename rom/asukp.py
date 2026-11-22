@@ -44,14 +44,15 @@ instructions = {
     "in": 13,
     "wait": 14,
     "load": 15,
-    "be": 16,
-    "bc": 17,
-    "bnak": 18,
-    "bstall": 19,
-    "bnz": 20,
-    "bz": 21,
-    "bnf": 22,
-    "bjmp": 23,
+    "be": 0x09,
+    "bc": 0x19,
+    "bnak": 0x29,
+    "bstall": 0x39,
+    "bnz": 0x49,
+    "bz": 0x59,
+    "bnf": 0x69,
+    "bjmp": 0x79,
+    "nextport": 0x10
 }
 
 
@@ -66,10 +67,10 @@ def format_instruction(code, operands=None):
     elif code in [1, 3, 6]:  # ldi/out4/outb with immediate
         value = int(operands[0], 16) if operands[0].startswith("0x") else int(operands[0])
         return f"{code:01x} {value & 0x0F:01x} {(value >> 4) & 0x0F:01x}"
-    elif code in [8, 16, 17, 18, 19, 20, 21, 22, 23]:  # jumps
+    elif (code & 0x0f) in [8, 9]:  # jumps
         addr = operands[0] if operands else 0
-        if code in [16, 17, 18, 19, 20, 21, 22, 23]:  # bx
-            return f"{instructions['bx']:01x} {(code-16):01x} {addr & 0x0F:01x} {(addr >> 4) & 0x0F:01x}"
+        if (code & 0x0f) in [9]:  # bx
+            return f"{code:02x} {addr & 0x0F:01x} {(addr >> 4) & 0x0F:01x}"
         return f"{code:01x} {addr & 0x0F:01x} {(addr >> 4) & 0x0F:01x}"
     return f"{code:01x}"
 
@@ -107,7 +108,7 @@ def main():
 
                 print(f"pc={pc:03x}\topcode={opcode}")
                 code = instructions[opcode]
-                if code in [16, 17, 18, 19, 20, 21, 22, 23]:  # bX
+                if (code & 0xf) in [9]:  # bX
                     pc += 2
                 elif code in [12]:  # instructions with operands
                     pc += 3
@@ -159,11 +160,11 @@ def main():
 
             opcode = tokens[0]
             code = instructions[opcode]
-            if code in [16, 17, 18, 19, 20, 21, 22, 23]:
-                rom.append(((code - 16) << 4) | instructions["bx"])
+#            if code in [16, 17, 18, 19, 20, 21, 22, 23]:
+#                rom.append(((code - 16) << 4) | instructions["bx"])
 #                rom.append(0x50) #((code - 16) << 4) | (code - 16))
-            else:
-                rom.append(code)
+#            else:
+            rom.append(code)
 
             pc_start = pc
 
@@ -193,7 +194,7 @@ def main():
 #                rom.append((value >> 4) & 0x0F)
                 pc += 2
 
-            elif code in [8, 16, 17, 18, 19, 20, 21, 22, 23]:  # jumps
+            elif (code & 0x0f) in [8, 9]:  # jumps
                 label = tokens[1]
                 address = labels[label] >> 2
                 bytes_str = format_instruction(code, [address])
