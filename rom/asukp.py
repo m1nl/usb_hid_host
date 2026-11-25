@@ -29,7 +29,7 @@ import sys
 
 instructions = {
     "nop": 0,
-    "ldi": 1,
+    "ldi": 0x01,
     "start": 2,
     "out4": 3,
     "out0": 4,
@@ -38,13 +38,14 @@ instructions = {
     "ret": 7,
     "call": 8,
     "bx": 9,
-    "outr": 10,
-    "dec": 11,
-    "save": 12,
-    "in": 13,
-    "wait": 14,
-    "load": 15,
+    "outr": 0x0a,
+    "dec": 0x0b,
+    "save": 0x0c,
+    "in": 0x0d,
+    "wait": 0x0e,
+    "load": 0x0f,
     "be": 0x09,
+    "ldstate": 0x11,
     "bc": 0x19,
     "bnak": 0x29,
     "bstall": 0x39,
@@ -64,14 +65,14 @@ def format_instruction(code, operands=None):
         if operands and len(operands) == 1:
             return f"{code:01x} {int(operands[0]):01x}"
         return f"{code:01x} {15:01x} {15:01x}"
-    elif code in [1, 3, 6]:  # ldi/out4/outb with immediate
+    elif code in [1, 0x11, 3, 6]:  # ldi/out4/outb/ldstate with immediate
         value = int(operands[0], 16) if operands[0].startswith("0x") else int(operands[0])
-        return f"{code:01x} {value & 0x0F:01x} {(value >> 4) & 0x0F:01x}"
+        return f"{code:01x} {value & 0xFF:02x}"
     elif (code & 0x0f) in [8, 9]:  # jumps
         addr = operands[0] if operands else 0
         if (code & 0x0f) in [9]:  # bx
-            return f"{code:02x} {addr & 0x0F:01x} {(addr >> 4) & 0x0F:01x}"
-        return f"{code:01x} {addr & 0x0F:01x} {(addr >> 4) & 0x0F:01x}"
+            return f"{code:02x} {addr:02x} ({addr * 4:02x})"
+        return f"{code:01x} {addr:02x} ({addr * 4:02x})"
     return f"{code:01x}"
 
 
@@ -112,7 +113,7 @@ def main():
                     pc += 2
                 elif code in [12]:  # instructions with operands
                     pc += 3
-                elif code in [1,3,6, 8, 10, 15]:
+                elif code in [1,3,6, 8, 0x0a, 0x0f, 0x11]:
                     pc += 2
                 else:
                     pc += 1
@@ -186,7 +187,7 @@ def main():
                 rom.append(int(tokens[1]))
                 pc += 2
 
-            elif code in [1, 3, 6]:  # ldi/out4/outb/outr with immediate
+            elif code in [1, 3, 6, 0x11]:  # ldi/out4/outb/outr with immediate
                 bytes_str = format_instruction(code, tokens[1:])
                 value = int(tokens[1], 16) if tokens[1].startswith("0x") else int(tokens[1])
                 rom.append(value & 0xff)

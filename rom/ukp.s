@@ -20,6 +20,13 @@
 ; FIXME - need to handle reset and enumeration without blocking other ports.
 ; Will need a state machine, which will probably involve a comparison opcode.
 
+; Perhaps make the Connected bit a multi-bit state, and add a new jumptable opcode
+; bstate connected reset enumerate secondreset configure addressrecovery connected
+; ldstate STATE_DISCONNECTED
+; jstate - jump table based on state (eight states?)
+; incstate
+; decstate
+
 cstart:
 ; ---- start with high impedance
     hiz
@@ -174,6 +181,7 @@ xinput_magic_ready:
 ; ---- initialization finished
 init_finished:
     save 15 1             ; connected
+;    ldstate 0x87          ; connected
     bjmp cstart
 
 ; ---- interrupt polling

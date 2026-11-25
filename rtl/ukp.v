@@ -278,7 +278,6 @@ always @(*) begin
           state_next = S_OPCODE;
           pc_override = 1;
           pc_next    = {inst_high, inst, 2'b0};
-//          state_next = S_B0;
         end else begin
           state_next = S_OPCODE;
           pc_step = 2'd1;

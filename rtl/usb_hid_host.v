@@ -217,6 +217,10 @@ always @(posedge clk) begin
         typ <= type[j];
       end
       
+      if(type[j]==2'b11) begin
+        typ <= type[j];
+      end
+
       if(full_report[j]) begin
         dbg_hid_report <= dbgreport[j];
         dbg_hid_regs <= dbgregs[j];
