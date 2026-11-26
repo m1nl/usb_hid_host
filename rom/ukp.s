@@ -17,15 +17,7 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; ---------------------------------------------------------------------------
 
-; FIXME - need to handle reset and enumeration without blocking other ports.
-; Will need a state machine, which will probably involve a comparison opcode.
-
-; Perhaps make the Connected bit a multi-bit state, and add a new jumptable opcode
-; bstate connected reset enumerate secondreset configure addressrecovery connected
-; ldstate STATE_DISCONNECTED
-; jstate - jump table based on state (eight states?)
-; incstate
-; decstate
+; FIXME - move wait_set_address into the state machine
 
 cstart:
 ; ---- start with high impedance
@@ -33,21 +25,52 @@ cstart:
 
 ; ---- set interrupt transfer interval
     load 13
+    
 cstart2:
 	nextport
     wait
+    
+    ; Jump table, indexed by state machine register (valid range: 1 - 15. 0 would reference the jump instruction itself)
+    
+    ; States are:
+    ; 1 - initial state, no connection
+    ; 2 - wait 200ms then move to state 3 for reset
+    ; 3 - Assert SEZ then wait 20ms to reset device
+    ; 4 - 40ms of SoF / KeepAlive messages then move to state 5 to enumerate
+    ; 5 - enumeration sequence then begin 2nd reset, then 20ms wait
+    ; 6 - 40ms of SoF / KeepAlives then move to state 7 to initialise 
+    ; 7 - initalisation / connected
     bc connected
+    bstate disconnected waitpassive waitpassive waitactive waitpassive waitactive connected
+
+; --- wait w ms, with or without sending SoFs / KeepAlives in the meantimes.
+waitactive:
+	call sof
+waitpassive:
+	dec
+	bnz cstart2
+	hiz		; Release reset if exiting reset state, harmless otherwise.
+	ldi 40  ; Default wait if we fall through to another delay
+	nextstate
+    bstate cstart2 cstart2 doreset cstart2 enumerate cstart2 initialise
+	bjmp cstart2
+
+disconnected:
+;    bc connected
     be cstart
 ; ---- wait 200ms after device attached
     save 15 0             ; disconnected, reset watchdog
     ldi 200
-w200ms:
-    wait
-    dec
-    bnz w200ms
+	nextstate
+	bjmp cstart2
 
+doreset:
+	out4 0x00
+	ldi 20
+	bjmp cstart2
+
+enumerate:
 ; ---- enumeration sequence
-    call reset            ; reset device
 
 ; GET_DESCRIPTOR (Device, 0)
     call setup_frame00
@@ -76,15 +99,90 @@ w200ms:
     save 4 6               ; interface class
     save 5 7               ; interface sub-class
     save 6 0               ; interface protocol
-    call status_read00    ; complete control read before the next reset/request
+    
+; Figure out the HID type, if any
+	ldtype 0 ; clear the type to start with
+	
+	load 4
+	sub 0x02
+	bz .typearduino
+	sub 0x01	; first byte is 0x03?
+	bz .type03
+	sub 0xfc    ; first byte is 0xff?
+	; if the device is unsupported or DFU, go to start to make it timeout
+	bnz cstart
+	
+;    {8'hff, 8'h5d, 8'h01},
+;    {8'hff, 8'h5d, 8'h81}: begin
+;      if (GAME_SUPPORT) typ_next = 3;
+;      x_input_i  = 1;
+	load 5
+	sub 0x5d
+	bnz .continue
+	load 6
+	sub 1
+	bz .isxinput
+	sub 0x80
+	bnz .continue
+.isxinput:
+	ldtype 0x7  ;  Gamepad with x_input
+	bjmp .continue
 
+.type03:
+;  casez ({regs[4], regs[5], regs[6]})
+;    {8'h03, 8'h01, 8'h01}: if (KEYBOARD_SUPPORT) typ_next = 1;  // keyboard
+;    {8'h03, 8'h01, 8'hzz}: if (MOUSE_SUPPORT)    typ_next = 2;  // mouse
+;    {8'h03, 8'hzz, 8'hzz}: if (GAME_SUPPORT)     typ_next = 3;  // other (incl. 8BitDo, D-Input)
+;    end  // Xbox 360 (incl. 8BitDo, X-Input); wired - protocol 1, wireless - protocol 129
+;  endcase
+	load 5
+	sub 1
+	bnz .gamepad
+	load 6
+	sub 1
+	bnz .mouse
+	ldtype 0x01 ; keyboard
+	bjmp .continue
+	
+.mouse:
+	ldtype 0x02 ; mouse
+	bjmp .continue
+
+.gamepad:
+	ldtype 0x03
+	bjmp .continue
+	
+.typearduino:
+;  arduino_keyboard <= FORCE_ARDUINO_KEYBOARD && KEYBOARD_SUPPORT &&
+;                      (vid == 16'h2341 || vid == 16'h1b4f) &&
+;                      {regs[4], regs[5], regs[6]} == 24'h020000;
+	load 5
+	bnz .continue
+	load 6
+	bnz .continue
+	load 1
+	sub 0x23
+	; FIXME - compare arduino VID/PID
+	
+	ldtype 0x05	; Arduino | Keyboard
+
+; // The fixed configuration read sees CDC's IAD instead of the HID interface.
+;  if (arduino_keyboard) begin
+;    typ_next = 1;
+;    x_input_i = 0;
+;  end
+;end
+
+.continue:    
+    call status_read00    ; complete control read before the next reset/request
 ; if the device is unsupported or DFU, go to start to make it timeout
-    load 14
-    bz cstart
+;    load 14
+;    bz cstart
 
 ; ---- initialization sequence
-    call reset            ; reset device again
+    bjmp doreset            ; reset device again
 
+initialise:
 ; SET_ADDRESS (0, 1)
     call setup_frame00
     call set_address
@@ -180,8 +278,8 @@ xinput_magic_ready:
 
 ; ---- initialization finished
 init_finished:
-    save 15 1             ; connected
-;    ldstate 0x87          ; connected
+;    save 15 1             ; connected
+    ldstate 0x81          ; connected
     bjmp cstart
 
 ; ---- interrupt polling
@@ -199,28 +297,9 @@ connected:
 
 ; ---- disconnect and jump start
 connerr:
-    save 15 0             ; disconnected
+;    save 15 0            ; disconnected
+    ldstate 0x01         ; disconnected
     bjmp cstart
-
-; ---- subroutines
-reset:
-    out4 0x00
-
-; ---- wait 20ms
-    ldi 20
-loop_reset:
-    wait
-    dec
-    bnz loop_reset
-    hiz
-
-; ---- wait 40ms
-    ldi 40
-w40ms:
-    call frame
-    dec
-    bnz w40ms
-    ret
 
 ; OUT status stage for control reads made before SET_ADDRESS.
 ; Descriptor bytes must be saved first: receiving can change the report buffer.
@@ -427,6 +506,8 @@ setup10:
     ret
 
 out1x:
+	; FIXME - deal with out payload here
+	
     outb 0x80             ; SYNC
     outb 0xe1             ; PID=OUT
     outr 10               ; ADDR:ENDP
@@ -454,10 +535,57 @@ in10:
     ret
 
 in1x:
+	load 1
+;    {16'h2dc8, 16'h301c},8BitDo Ultimate 2C
+;    {16'h2dc8, 16'h310a}:
+;      in_payload[0] = 8'h01;   // IN endpoint 4 (01 ba)
+;      in_payload[1] = 8'hba;
+
+;      out_payload[0] = 8'h81;  // OUT endpoint 5 (81 0a)
+;      out_payload[1] = 8'h0a;
+
+	sub 0x2d
+    bnz in1x_not8bitdo
+	load 0
+	sub 0xc8
+	bnz in1x_not8bitdo
+	load 3
+	sub 0x30
+	bnz in1x_not301c
+	load 2
+	sub 0x1c
+	bnz in1x_not8bitdo
+	
+is8bitdo:
     outb 0x80             ; SYNC
     outb 0x69             ; PID=IN
-    outr 8                ; ADDR:ENDP
-    outr 9                ; + CRC5
+    outb 0x01             ; ADDR:ENDP
+    outb 0xba             ; + CRC5
+    out4 0x03             ; EOP
+    hiz
+    ret
+
+in1x_not301c:
+	sub 1
+	bnz in1x_not8bitdo
+	load 2
+	sub 0x0a
+	bz	is8bitdo
+	    
+in1x_not8bitdo:
+;    default: begin
+;      in_payload[0] = arduino_keyboard ? 8'h01 : 8'h81;  // IN endpoint 4 or default 1
+;      in_payload[1] = arduino_keyboard ? 8'hba : 8'h58;;
+
+;      out_payload[0] = 8'h01;  // OUT endpoint 2 (01 c1) - default
+;      out_payload[1] = 8'hc1;
+
+    outb 0x80             ; SYNC
+    outb 0x69             ; PID=IN
+    outb 0x81
+    outb 0x58
+;    outr 8                ; ADDR:ENDP
+;    outr 9                ; + CRC5
     out4 0x03             ; EOP
     hiz
     ret
@@ -471,6 +599,9 @@ sendack:
 
 frame:
     wait	; fall through into SoF
+    nextport              ; Make sure we don't choke off keepalives for the other port.
+    bc sof2               ; FIXME - this is dependent upon there being two ports!
+    nextport              ; Perhaps add a complementary "prevport" instruction?
 sof:
     be connerr
     bnf keep_alive
@@ -480,8 +611,20 @@ sof:
     outb 0x10
 keep_alive:
     out4 0x03             ; low-speed keep-alive
-    hiz
+    hiz    
     ret
+
+sof2:
+    bnf keep_alive2
+    outb 0x80
+    outb 0xa5
+    outb 0x00
+    outb 0x10
+keep_alive2:
+    out4 0x03             ; low-speed keep-alive
+    hiz
+    nextport
+    bjmp sof
 
 control_in10:
     call frame

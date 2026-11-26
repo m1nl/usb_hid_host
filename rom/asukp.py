@@ -53,7 +53,11 @@ instructions = {
     "bz": 0x59,
     "bnf": 0x69,
     "bjmp": 0x79,
-    "nextport": 0x10
+    "nextport": 0x10,
+    "nextstate": 0x20,
+    "sub": 0x21,
+    "ldtype": 0x31,
+    "bstate": 0xf9
 }
 
 
@@ -61,19 +65,22 @@ def format_instruction(code, operands=None):
     """Format instruction bytes for listing"""
     if code in [10, 12, 15]:  # outr, save, load
         if operands and len(operands) == 2:
-            return f"{code:01x} {int(operands[0]):01x} {int(operands[1]):01x}"
+            return f"{code:02x} {int(operands[0]):01x} {int(operands[1]):01x}"
         if operands and len(operands) == 1:
-            return f"{code:01x} {int(operands[0]):01x}"
-        return f"{code:01x} {15:01x} {15:01x}"
-    elif code in [1, 0x11, 3, 6]:  # ldi/out4/outb/ldstate with immediate
+            return f"{code:02x} {int(operands[0]):01x}"
+        return f"{code:02x} {15:01x} {15:01x}"
+    elif code in [1, 0x11, 0x21, 0x31, 3, 6]:  # ldi/out4/outb/ldstate/sub with immediate
         value = int(operands[0], 16) if operands[0].startswith("0x") else int(operands[0])
-        return f"{code:01x} {value & 0xFF:02x}"
+        return f"{code:02x} {value & 0xFF:02x}"
     elif (code & 0x0f) in [8, 9]:  # jumps
-        addr = operands[0] if operands else 0
-        if (code & 0x0f) in [9]:  # bx
+        if((code & 0xf0) == 0xf0):
+            return f"{code:02x}"
+        else:
+            addr = operands[0] if operands else 0
+            if (code & 0x0f) in [9]:  # bx
+                return f"{code:02x} {addr:02x} ({addr * 4:02x})"
             return f"{code:02x} {addr:02x} ({addr * 4:02x})"
-        return f"{code:01x} {addr:02x} ({addr * 4:02x})"
-    return f"{code:01x}"
+    return f"{code:02x}"
 
 
 def main():
@@ -109,11 +116,13 @@ def main():
 
                 print(f"pc={pc:03x}\topcode={opcode}")
                 code = instructions[opcode]
-                if (code & 0xf) in [9]:  # bX
+                if code in [0xf9]: # bstate
+                    pc += len(tokens)
+                elif (code & 0xf) in [9]:  # bX
                     pc += 2
                 elif code in [12]:  # instructions with operands
                     pc += 3
-                elif code in [1,3,6, 8, 0x0a, 0x0f, 0x11]:
+                elif code in [1,3,6, 8, 0x0a, 0x0f, 0x11, 0x21, 0x31]:
                     pc += 2
                 else:
                     pc += 1
@@ -187,22 +196,26 @@ def main():
                 rom.append(int(tokens[1]))
                 pc += 2
 
-            elif code in [1, 3, 6, 0x11]:  # ldi/out4/outb/outr with immediate
+            elif code in [1, 3, 6, 0x11, 0x21, 0x31]:  # ldi/out4/outb/outr with immediate
                 bytes_str = format_instruction(code, tokens[1:])
                 value = int(tokens[1], 16) if tokens[1].startswith("0x") else int(tokens[1])
                 rom.append(value & 0xff)
-#                rom.append(value & 0x0F)
-#                rom.append((value >> 4) & 0x0F)
                 pc += 2
 
+            elif code in [0xf9]: # bstate
+                bytes_str = format_instruction(code)
+                for tok in range(1,len(tokens)):
+                    label = tokens[tok]                
+                    address = labels[label] >> 2
+                    rom.append(address & 0xff)
+                    bytes_str += f" {address:02x}"
+                pc += len(tokens)           
             elif (code & 0x0f) in [8, 9]:  # jumps
                 label = tokens[1]
                 address = labels[label] >> 2
                 bytes_str = format_instruction(code, [address])
                 rom.append(address & 0xff)
-#                rom.append(address & 0x0F)
-#                rom.append((address >> 4) & 0x0F)
-                pc += 2 if code in [8] else 2
+                pc += 2
 
             else:
                 bytes_str = format_instruction(code)

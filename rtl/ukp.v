@@ -48,6 +48,7 @@ module ukp #(
   output wire       rom_en,
 
   output reg  [PORTS-1:0] connected,
+  output reg [PORTS*4-1:0] typ,
   output reg  [PORTS-1:0] full_speed,
   output wire [PORTS-1:0] connerr,
   output wire [PORTS-1:0] busy
@@ -71,8 +72,9 @@ wire       di;
 wire       dbit;
 wire       timing_0, timing_1, timing_rx;
 
-reg  [3:0] insth;  // current instruction
+reg  [7:0] insth;  // current instruction
 reg  [7:0] wk [PORTS-1:0];  // W register
+reg  [3:0] constate [PORTS-1:0]; // Connection state
 reg  [7:0] sb;  // out value
 reg  [2:0] sadr;  // out4 / outb write ptr
 reg  [7:0] data;  // received data
@@ -84,7 +86,8 @@ reg [15:0] interval = 1;  // frame interval counter
 reg  [7:0] delay    = 1;  // inter-packet delay counter
 reg  [9:0] conct [PORTS-1:0];  // watchdog counter
 
-reg eop, ug, up, um, did, dis, cond, eot, nak, stall;
+reg [1:0] ug, up, um;
+reg eop, did, dis, cond, eot, nak, stall;
 
 reg [RX_FILTER-1:0] dpi, dmi;
 
@@ -92,14 +95,14 @@ reg signed [SUM_WIDTH-1:0] dsum, sum;
 
 reg [4:0] state, state_next;
 reg [9:0] pc, pc_next;
-reg [1:0] pc_step;
+reg [3:0] pc_step;
 reg pc_override;
 reg [9:0] wpc [0:1];
 
 `ifdef VERILATOR
 wire interval_frame = interval == 30;
 `else
-wire interval_frame = interval == (FULL_SPEED ? 60000 : 12000);
+wire interval_frame = interval == (FULL_SPEED ? 60000 : 12000) / PORTS;
 `endif
 
 `ifdef VERILATOR
@@ -117,9 +120,9 @@ wire usb_dp_in = usb_dp_i[port];
 // Output mux
 genvar p;
 for (p=0;p<PORTS;++p) begin : phyloop
-  assign usb_dp_o[p] = port==p ? up : 1'b0;
-  assign usb_dm_o[p] = port==p ? um : 1'b0;
-  assign usb_oe[p]   = port==p ? ug : 1'b0;
+  assign usb_dp_o[p] = up[p];
+  assign usb_dm_o[p] = um[p];
+  assign usb_oe[p]   = ug[p];
   assign connerr[p] = (&conct[p]) && (di || connected[p]);  
 end
 
@@ -186,13 +189,13 @@ assign transmission = state == S_TX2 && timing_0;
 assign data01  = bitaddr == 16 && (data[3:0] == 4'b0011 || data[3:0] == 4'b1011);
 assign payload = nrzrxct != 6 && bitaddr > 15 && !eop;
 
-assign busy = insth != 14;  // op!=WAIT
+assign busy = insth[3:0] != 14;  // op!=WAIT
 
 wire cond_op_be = eop || (connected[port] && !di) || (!FULL_SPEED && (|dpi));
 
 // branch condition
 always @(posedge clk) begin
-  case (inst_high)
+  case (inst_high[2:0])
     0: cond = cond_op_be; // eop || (connected && !di) || (!FULL_SPEED && (|dpi));  // op=BE
     1: cond = connected[port];  // op=BC
     2: cond = nak;  // op=BNAK
@@ -215,7 +218,7 @@ end
 
 // state machine combinational
 always @(*) begin
-  pc_step = 2'd1;
+  pc_step = 4'd1;
   pc_override = 0;
   pc_next = 0;
   if (reset || (&conct[port])) begin
@@ -231,30 +234,32 @@ always @(*) begin
       S_OPCODE: begin
         case (inst)
           0: ;  // op=NOP
-          1: state_next = S_LDI0;  // op=LDI
+          1: state_next = S_LDI0;  // op=LDI, LDSTATE
           2: ;  // op=START
           3: state_next = S_TX0;  // op=OUT4
           4: ;
           5: begin
             state_next = S_HIZ;
-            pc_step = 2'd0;
+            pc_step = 4'd0;
           end  // op=HIZ
           6: state_next = S_TX0;  // op=OUTB
           7: begin pc_override = 1; pc_next = wpc[0]; end  // op=RET
           8: state_next = S_B0;  // op=CALL
           9: begin
             state_next = S_BX;  // op=BX
+            if(inst_high[3])    // op=BSTATE (advance 0-7 bytes according to constate register, and fetch branch target)
+              pc_step = constate[port];
          end
           10: state_next = S_LOAD0;  // op=OUTR
           11: ;  // op=DEC
           12: state_next = S_SAVE0;  // op=SAVE
           13: begin
             state_next = S_RX0;
-            pc_step = 2'd0;
+            pc_step = 4'd0;
           end  // op=IN
           14: begin
             state_next = S_WAIT;
-            pc_step = 2'd0;
+            pc_step = 4'd0;
           end  // op=WAIT
           15: state_next = S_LOAD0;  // op=LOAD
           default: ;
@@ -264,13 +269,13 @@ always @(*) begin
         if (timing_1)
           state_next = S_OPCODE;
         else
-          pc_step = 2'd0;
+          pc_step = 4'd0;
       end
       S_WAIT: begin
         if (interval_frame)
           state_next = S_OPCODE;
         else
-          pc_step = 2'd0;
+          pc_step = 4'd0;
       end
       S_LDI0: state_next = S_OPCODE;
       S_BX: begin
@@ -280,7 +285,7 @@ always @(*) begin
           pc_next    = {inst_high, inst, 2'b0};
         end else begin
           state_next = S_OPCODE;
-          pc_step = 2'd1;
+          pc_step = 4'd1;
         end
       end
       S_B0: begin 
@@ -295,10 +300,10 @@ always @(*) begin
         else if (timeout)  // timeout
           state_next = S_SYNC;
         else
-          pc_step = 2'd0;
+          pc_step = 4'd0;
       end
       S_HIZ: begin
-        pc_step = 2'd0;
+        pc_step = 4'd0;
         if (timing_0)
           state_next = S_SYNC;
       end
@@ -306,40 +311,40 @@ always @(*) begin
         if (timing_rx && eop)
           state_next = S_SYNC;
         else
-          pc_step = 2'd0;
+          pc_step = 4'd0;
       end
       S_TX0: begin
         state_next = S_TX2;
-        pc_step = 2'd0;
+        pc_step = 4'd0;
       end
       S_TX2: begin
         if (sadr == 0 && timing_0)
           state_next = S_OPCODE;
         else
-          pc_step = 2'd0;
+          pc_step = 4'd0;
       end
       S_SAVE0: state_next = S_SAVE1;
       S_SAVE1: state_next = S_OPCODE;
       S_LOAD0: begin
         state_next = S_LOAD1;
-        pc_step = 2'd0;
+        pc_step = 4'd0;
       end
       S_LOAD1: begin
         state_next = S_LOAD2;
-        pc_step = 2'd0;
+        pc_step = 4'd0;
       end
       S_LOAD2: begin
-        if (insth == 10) begin  // op=OUTR
-          state_next = S_TX2;
-          pc_step = 2'd0;
-        end else
+//        if (insth == 10) begin  // op=OUTR
+//          state_next = S_TX2;
+//          pc_step = 4'd0;
+//        end else
           state_next = S_OPCODE;
       end
       default: state_next = S_OPCODE;
     endcase
   end
   if (!pc_override)
-    pc_next = pc + {8'b0, pc_step};
+    pc_next = pc + {6'b0, pc_step};
 end
 
 integer tp; // Timeout port
@@ -352,7 +357,7 @@ always @(posedge clk) begin
     nak <= 0;
     stall <= 1;
     eot <= 0;
-    ug <= 0;
+    ug <= 2'b00;
     interval <= 1;
     delay <= 1;
   end else if (cs) begin
@@ -371,7 +376,7 @@ always @(posedge clk) begin
     // oversampling - 8 for low-speed, 5 for high-speed
     // dsum == 0 is undefined
     did <= di;
-    if (!ug && did != di && dsum != 0)
+    if (!ug[port] && did != di && dsum != 0)
       timing <= 1;
     else if (prescaler == 0) begin
       timing <= timing + 1;
@@ -399,16 +404,18 @@ always @(posedge clk) begin
     // state machine register outputs
     case (state)
       S_OPCODE: begin
-        insth <= inst;
+        insth <= {inst_high,inst};
         case (inst)
-          0: begin  // op=NOP, NEXTPORT
-            case (inst_high)
-              1: begin  // NEXTPORT
+          0: begin  // op=NOP, NEXTPORT, NEXTSTATE
+            case (inst_high[1:0])
+              00: ;      // NOP
+              01: begin  // NEXTPORT
                 if(port == PORTS-1)
                   port <= 0;
                 else
                   port <= port + 1;
               end
+              02: constate[port] <= constate[port] + 3'b1; // NEXTSTATE
               default: ;
             endcase
           end
@@ -440,9 +447,9 @@ always @(posedge clk) begin
               default: ;
             endcase
           end
-          10: begin
-            sadr <= 7;
-          end  // op=OUTR
+//          10: begin
+//            sadr <= 7;
+//          end  // op=OUTR
           11: begin
             if (wk[port] > 0)
               wk[port] <= wk[port] - 1;
@@ -460,11 +467,23 @@ always @(posedge clk) begin
       end
       S_WAIT: ;
       S_LDI0: begin
-        wk[port] <= {inst_high,inst};
+        case(insth[5:4])
+          2'b00 : wk[port] <= {inst_high,inst};            // LDI
+          2'b01 : begin                                    // LDSTATE
+            constate[port]  <= inst[3:0];
+            connected[port] <= inst_high[3];
+            conct[port]     <= 0;
+          end
+          2'b10 : wk[port] <= wk[port] - {inst_high,inst}; // SUB
+          2'b11 : begin
+            typ[port*4+3:port*4] <= inst[port][3:0]; // LDTYPE
+          end
+          default : ;
+        endcase
       end
       S_HIZ: begin
         if (timing_0) begin
-          ug <= 0;
+          ug[port] <= 0;
         end
       end
       S_RX0: begin
@@ -501,11 +520,7 @@ always @(posedge clk) begin
       end
       S_SAVE1: begin
         addrb <= inst;
-        if (addra == 15) begin
-          connected[port] <= inst != 0;
-          conct[port]     <= 0;
-        end else
-          save[port] <= 1;
+        save[port] <= 1;
       end
       S_LOAD0: begin
         addra <= inst;
@@ -521,7 +536,7 @@ always @(posedge clk) begin
 
     // Sampling
     if (sample) begin
-      ug <= 0;
+      ug[port] <= 0;
       dis <= di;
       eot <= (eop || wk[port] == 0);  // eop or packet length
       if (bitaddr == 16) begin
@@ -547,25 +562,25 @@ always @(posedge clk) begin
 
     // Transmission
     if (transmission) begin
-      ug <= 1;
-      if (!ug)  // clear nrztxct when packet is initiated
+      ug[port] <= 1;
+      if (!ug[port])  // clear nrztxct when packet is initiated
         nrztxct <= 0;
       else if (dbit)
         nrztxct <= nrztxct + 1;
       else
         nrztxct <= 0;
-      if (insth == 6 || insth == 10) begin  // op=OUTB, op=OUTR
+      if (insth[3:0] == 6) begin // || insth[3:0] == 10) begin  // op=OUTB, op=OUTR
         if (nrztxct != 6) begin
-          up <= dbit ?  up : ~up;
-          um <= dbit ? ~up :  up;
+          up[port] <= dbit ?  up[port] : ~up[port];
+          um[port] <= dbit ? ~up[port] :  up[port];
         end else begin
-          up <= ~up;
-          um <= up;
+          up[port] <= ~up[port];
+          um[port] <= up[port];
           nrztxct <= 0;
         end
       end else begin  // op=OUT4
-        up <= sb[{sadr[2] | ~polarity, sadr[1:0]}];
-        um <= sb[{sadr[2] |  polarity, sadr[1:0]}];
+        up[port] <= sb[{sadr[2] | ~polarity, sadr[1:0]}];
+        um[port] <= sb[{sadr[2] |  polarity, sadr[1:0]}];
       end
       if (nrztxct != 6 && sadr > 0)
         sadr <= sadr - 1;
@@ -582,6 +597,8 @@ always @(posedge clk) begin
       ukpstb[tp] <= 1'b0;
       ukprdy[tp] <= 1'b0;
       ukpstart[tp] <= 1'b0;
+      constate[tp] <= 4'b1;
+      ug[tp] <= 1'b1;
     end
   end  
 end

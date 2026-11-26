@@ -56,6 +56,7 @@ module hid #(
 
   input wire full_speed,
   
+  input wire [3:0] typ_next,
   input wire       ukprdy,
   input wire       ukpstb,
   input wire       ukpstart,
@@ -71,7 +72,7 @@ module hid #(
 reg        hid_device;         // indicates if device is a valid HID device
 reg  [7:0] in_payload  [0:1];  // USB IN request payload data for endpoint specific to a given VID, PID
 reg  [7:0] out_payload [0:1];  // USB OUT request payload data for endpoint specific to a given VID, PID
-reg        x_input;            // indicates if pad should be polled in X-Input mode
+// reg        x_input;            // indicates if pad should be polled in X-Input mode
 reg  [3:0] polling_interval;   // polling interval in ms
 reg [15:0] report_mask;        // bit mask which allows to selectively pick bytes from report
 
@@ -80,7 +81,7 @@ reg [7:0] regs [0:7];          // 0 (VID_L), 1 (VID_H), 2 (PID_L), 3 (PID_H), 4 
 reg [3:0] rcvct;
 reg [2:0] dat_idx;
 reg [1:0] crc_tail;
-reg [1:0] typ_next;
+//reg [1:0] typ_next;
 reg       ukprdy_r;
 reg       connected_r;
 
@@ -91,13 +92,19 @@ wire [15:0] pid = {regs[3], regs[2]};
 // HID uses IN endpoint 4 and report ID 2 followed by an eight-byte key report.
 // The captured CDC IAD bytes distinguish this layout from Caterina's 02/02/01.
 // Sample before endpoint loads, which follow descriptor saving and recovery.
-reg arduino_keyboard;
+
+// FIXME - do this in software
+
+wire arduino_keyboard = typ_next[3];
+wire x_input = typ_next[2];
+
+`ifdef COMMENTOUT
 always @(posedge clk) begin
   arduino_keyboard <= FORCE_ARDUINO_KEYBOARD && KEYBOARD_SUPPORT &&
                       (vid == 16'h2341 || vid == 16'h1b4f) &&
                       {regs[4], regs[5], regs[6]} == 24'h020000;
 end
-
+`endif
 assign dbg_hid_report = {dat[7], dat[6], dat[5], dat[4], dat[3], dat[2], dat[1], dat[0]};
 assign dbg_hid_regs   = {regs[7], regs[6], regs[5], regs[4], regs[3], regs[2], regs[1], regs[0]};
 
@@ -114,30 +121,33 @@ always @(posedge clk) begin
 
   end else if (load) begin
     case (addra)
-      4'd8: load_data <= in_payload[0];
-      4'd9: load_data <= in_payload[1];
-      4'd10: load_data <= out_payload[0];
-      4'd11: load_data <= out_payload[1];
+//      4'd8: load_data <= in_payload[0];
+//      4'd9: load_data <= in_payload[1];
+//      4'd10: load_data <= out_payload[0];
+//      4'd11: load_data <= out_payload[1];
       4'd12: load_data <= x_input ? 8'b1 : 8'b0;
       4'd13: load_data <= {4'b0, polling_interval};
-      4'd14: load_data <= {7'b0, hid_device};
+//      4'd14: load_data <= {7'b0, hid_device}; // FIXME - do this in software
+//      4'd15: load_data <= {4'd0, arduino_keyboard, typ_next};
       default: load_data <= regs[addra[2:0]];
     endcase
   end
 end
 
+
+// FIXME - use one set of dat registers for all ports.
 integer j;
 
 // handle ukp data from packets
 always @(posedge clk) begin
   if (reset || connerr) begin
-    for (j = 0; j < 8; j = j + 1)
-      dat[j] <= 8'b0;
+//    for (j = 0; j < 8; j = j + 1)
+//      dat[j] <= 8'b0;
 
     ukprdy_r    <= 0;
     connected_r <= 0;
     typ         <= 0;
-    full_report <= connerr;  // send empty report on connection error
+//    full_report <= connerr;  // send empty report on connection error
     rcvct       <= 0;
     dat_idx     <= 0;
     crc_tail    <= 0;
@@ -178,24 +188,24 @@ always @(posedge clk) begin
       dat_idx <= dat_idx - crc_tail;
 
       if (connected) begin  // change typ after a first valid report
-        typ         <= typ_next;
+        typ         <= typ_next[1:0];
         full_report <= 1;
       end
     end
+  end
 
-    // send empty report on connection state change
-    if (connected && !connected_r) begin
-      for (j = 0; j < 8; j = j + 1)
-        dat[j] <= 8'b0;
+  // send empty report on connection state change
+  if (reset || connerr || (connected && !connected_r)) begin
+    for (j = 0; j < 8; j = j + 1)
+      dat[j] <= 8'b0;
 
-      full_report <= 1;
-    end
+    full_report <= connerr | (connected && !connected_r);
   end
 end
 
 // classify by INTERFACE_CLASS, INTERFACE_SUBCLASS, INTERFACE_PROTOCOL
 reg x_input_i;
-
+`ifdef COMMENTOUT
 always @(*) begin
   typ_next = 0;
   x_input_i  = 0;
@@ -223,9 +233,11 @@ always @(posedge clk) begin
   hid_device <= (typ_next != 0);
   x_input    <= x_input_i;
 end
+`endif
 
 // set in_payload and out_payload payload depending on VID, PID
 // ref: https://rayslogic.com/Propeller/USB.htm#USB%20Token
+`ifdef COMMENTOUT
 always @(*) begin
   casez ({vid, pid})
     {16'h2dc8, 16'h301c},
@@ -245,14 +257,14 @@ always @(*) begin
     end
   endcase
 end
+`endif
 
 // set report_mask
 always @(posedge clk) begin
   if (!connected || reset) begin  // Wrap-around when enumeration didn't finish
       report_mask <= 16'b1111111111111111;
-
-  end else if (arduino_keyboard) begin
-    report_mask <= 16'b0000000111111110;  // skip report ID; pack modifiers/reserved/six keys
+//  end else if (arduino_keyboard) begin
+//    report_mask <= 16'b0000000111111110;  // skip report ID; pack modifiers/reserved/six keys
 
   end else begin
     casez ({typ_next, x_input, vid, pid})

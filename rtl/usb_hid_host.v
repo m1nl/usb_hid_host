@@ -17,6 +17,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ---------------------------------------------------------------------------
 
+`undef JTAG_DEBUG
 `default_nettype none
 `timescale 1ns / 1ps
 module usb_hid_host #(
@@ -93,6 +94,8 @@ always @(posedge clk) begin
   end
 end
 
+wire [PORTS*4-1:0] typ_next;
+
 ukp #(
   .PORTS(PORTS),
   .FULL_SPEED(FULL_SPEED)
@@ -120,7 +123,8 @@ ukp #(
   .busy(busy),
   .rom_addr(rom_addr),
   .rom_dout(rom_dout),
-  .rom_en(rom_en)
+  .rom_en(rom_en),
+  .typ(typ_next)
 );
 
 wire [63:0] dbgreport [PORTS-1:0];
@@ -179,6 +183,7 @@ hid #(
 
   .full_speed(full_speed[i]),
   
+  .typ_next(typ_next[i*4+3:i*4]),
   .ukprdy(ukprdy[i]),
   .ukpstb(ukpstb[i]),
   .ukpstart(ukpstart[i]),
@@ -246,7 +251,9 @@ always @(posedge clk) begin
 
 end
 
-wire [67:0] cap_d;
+`ifdef JTAG_DEBUG
+
+wire [69:0] cap_d;
 wire [31:0] user_q;
 wire user_upd;
 assign cap_d[1:0] = type[0];
@@ -269,12 +276,13 @@ assign cap_d[61:60] = save;
 assign cap_d[63:62] = ukprdy;
 assign cap_d[65:64] = ukpstb;
 assign cap_d[67:66] = full_speed;
+assign cap_d[68] = rom_en;
+assign cap_d[69] = jtag_reset;
 
-
-jcapture #(.capturewidth(68),.capturedepth(11)) cap (
+jcapture #(.capturewidth(70),.capturedepth(11)) cap (
   .clk(clk),
   .reset_n(~reset),
-  .stb(1'b1),
+  .stb(rom_en),
   .capture_d(cap_d),
   .user_d(0),
   .user_q(user_q),
@@ -285,6 +293,10 @@ always @(posedge clk) begin
   if(user_upd)
     jtag_reset <= user_q[0];
 end
+`else
+always @(*)
+  jtag_reset <= 1'b0;
+`endif
 
 endmodule
 
