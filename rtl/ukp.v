@@ -43,7 +43,7 @@ module ukp #(
   output reg  [PORTS-1:0] load,
   input  wire [7:0] load_data,
 
-  output wire [9:0] rom_addr,
+  output wire [10:0] rom_addr,
   input  wire [7:0] rom_dout,
   output wire       rom_en,
 
@@ -94,10 +94,10 @@ reg [RX_FILTER-1:0] dpi, dmi;
 reg signed [SUM_WIDTH-1:0] dsum, sum;
 
 reg [4:0] state, state_next;
-reg [9:0] pc, pc_next;
+reg [10:0] pc, pc_next;
 reg [3:0] pc_step;
 reg pc_override;
-reg [9:0] wpc [0:1];
+reg [10:0] wpc [0:1];
 
 `ifdef VERILATOR
 wire interval_frame = interval == 30;
@@ -282,7 +282,7 @@ always @(*) begin
         if (cond) begin
           state_next = S_OPCODE;
           pc_override = 1;
-          pc_next    = {inst_high, inst, 2'b0};
+          pc_next    = {1'b0,inst_high, inst, 2'b0};
         end else begin
           state_next = S_OPCODE;
           pc_step = 4'd1;
@@ -291,7 +291,7 @@ always @(*) begin
       S_B0: begin 
         state_next = S_OPCODE;
         pc_override = 1;
-        pc_next    = {inst_high, inst, 2'b0};
+        pc_next    = {1'b0,inst_high, inst, 2'b0};
       end
       S_RX0: begin
         // dsum == 0 is undefined
@@ -344,7 +344,7 @@ always @(*) begin
     endcase
   end
   if (!pc_override)
-    pc_next = pc + {6'b0, pc_step};
+    pc_next = pc + {7'b0, pc_step};
 end
 
 integer tp; // Timeout port

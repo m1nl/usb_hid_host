@@ -62,7 +62,7 @@ module usb_hid_host #(
   output reg [63:0] dbg_hid_regs,    // internal regs
 
   // rom
-  output wire [9:0] rom_addr,
+  output wire [10:0] rom_addr,
   input  wire [7:0] rom_dout,
   output wire       rom_en,
   output wire [PORTS-1:0] full_speed

@@ -27,6 +27,9 @@ import os
 import shutil
 import sys
 
+branchalign = 4
+branchalignlog2 = 2
+
 instructions = {
     "nop": 0,
     "ldi": 0x01,
@@ -78,8 +81,8 @@ def format_instruction(code, operands=None):
         else:
             addr = operands[0] if operands else 0
             if (code & 0x0f) in [9]:  # bx
-                return f"{code:02x} {addr:02x} ({addr * 4:02x})"
-            return f"{code:02x} {addr:02x} ({addr * 4:02x})"
+                return f"{code:02x} {addr:02x} ({addr * branchalign:02x})"
+            return f"{code:02x} {addr:02x} ({addr * branchalign:02x})"
     return f"{code:02x}"
 
 
@@ -101,7 +104,7 @@ def main():
                 if label in labels:
                     sys.stderr.write(f"{line} already defined\n")
                     sys.exit(1)
-                pc = (pc + 3) & ~3  # Align to 4-byte boundary
+                pc = (pc + (branchalign-1)) & ~(branchalign-1)  # Align to 4 or 8-byte boundary
                 labels[label] = pc
                 print(f"pc={pc:03x}\tlabel={label}")
             else:
@@ -144,20 +147,13 @@ def main():
             if ":" in line:
                 label = line.split(":")[0].strip()
                 # Align PC and add padding
-                if pc % 4 == 1:
-                    lst_file.write(f"{pc:04x}    0 0 0\n")
+                lst_file.write(f"{pc:04x}    ")
+                for i in range(0,((2048-pc) % branchalign)):
                     rom.append(0)
-                    rom.append(0)
-                    rom.append(0)
-                elif pc % 4 == 2:
-                    lst_file.write(f"{pc:04x}    0 0\n")
-                    rom.append(0)
-                    rom.append(0)
-                elif pc % 4 == 3:
-                    lst_file.write(f"{pc:04x}    0\n")
-                    rom.append(0)
+                    lst_file.write("0 ")
+                lst_file.write("\n")
 
-                pc = (pc + 3) & ~3
+                pc = (pc + (branchalign-1)) & ~(branchalign-1)
                 line = f"{pc:04x}    {'  ':8}  {orig_line:<30} {comment}".strip()
                 lst_file.write(f"{line}\n")
                 continue
@@ -170,10 +166,6 @@ def main():
 
             opcode = tokens[0]
             code = instructions[opcode]
-#            if code in [16, 17, 18, 19, 20, 21, 22, 23]:
-#                rom.append(((code - 16) << 4) | instructions["bx"])
-#                rom.append(0x50) #((code - 16) << 4) | (code - 16))
-#            else:
             rom.append(code)
 
             pc_start = pc
@@ -206,13 +198,13 @@ def main():
                 bytes_str = format_instruction(code)
                 for tok in range(1,len(tokens)):
                     label = tokens[tok]                
-                    address = labels[label] >> 2
+                    address = labels[label] >> branchalignlog2
                     rom.append(address & 0xff)
                     bytes_str += f" {address:02x}"
                 pc += len(tokens)           
             elif (code & 0x0f) in [8, 9]:  # jumps
                 label = tokens[1]
-                address = labels[label] >> 2
+                address = labels[label] >> branchalignlog2
                 bytes_str = format_instruction(code, [address])
                 rom.append(address & 0xff)
                 pc += 2
