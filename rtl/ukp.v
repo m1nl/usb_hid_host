@@ -1,6 +1,7 @@
 // ---------------------------------------------------------------------------
 // Copyright 2023 nand2mario
 // Copyright 2026 Mateusz Nalewajski
+// Copyright 2026 Alastair M. Robinson
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -32,15 +33,15 @@ module ukp #(
   output wire [PORTS-1:0] usb_dm_o, usb_dp_o, // USB D- and D+
   output wire [PORTS-1:0] usb_oe,             // USB OE
 
-  output reg  [PORTS-1:0] ukprdy,   // data frame is outputing
-  output reg  [PORTS-1:0] ukpstb,   // strobe for a byte within the frame
-  output reg  [PORTS-1:0] ukpstart, // marks start of read transaction
+  output reg  ukprdy,   // data frame is outputing
+  output reg  ukpstb,   // strobe for a byte within the frame
+  output reg  ukpstart, // marks start of read transaction
   output reg  [7:0] ukpdat,   // output data when ukpstb = 1
 
   output reg  [3:0] addra,
   output reg  [3:0] addrb,
-  output reg  [PORTS-1:0] save,
-  output reg  [PORTS-1:0] load,
+  output reg  save,
+  output reg  load,
   input  wire [7:0] load_data,
 
   output wire [10:0] rom_addr,
@@ -51,10 +52,10 @@ module ukp #(
   output reg [PORTS*4-1:0] typ,
   output reg  [PORTS-1:0] full_speed,
   output wire [PORTS-1:0] connerr,
-  output wire [PORTS-1:0] busy
+  output wire busy,
+  output reg [PORTS-1:0] portsel,
+  output reg [$clog2(PORTS-1):0] port
 );
-
-reg [$clog2(PORTS):0] port = 0;
 
 // input filter parameters
 localparam RX_FILTER  = 3;  // last 3 samples
@@ -362,8 +363,8 @@ always @(posedge clk) begin
     delay <= 1;
   end else if (cs) begin
     // ensure strobe
-    save <= 2'b00;
-    load <= 2'b00;
+    save <= 1'b0;
+    load <= 1'b0;
     ukpstb <= 0;
     ukpstart <= 0;
 
@@ -396,8 +397,8 @@ always @(posedge clk) begin
       delay <= delay + 1;
 
     // WDT (data byte valid or connected and NAK)
-    if (ukpstb[port] || (connected[port] && nak))
-      conct[port] <= 0;
+    if (ukpstb || (connected[port] && nak))
+      conct[port] <= 1'b0;
     else if (interval_frame)
       conct[port] <= conct[port] + 1;
 
@@ -421,7 +422,7 @@ always @(posedge clk) begin
           end
           1: ;  // op=LDI
           2: begin
-            ukpstart[port] <= 1;
+            ukpstart <= 1;
           end  // op=START
           3: begin
             sadr <= 3;
@@ -463,7 +464,7 @@ always @(posedge clk) begin
       end
       S_SYNC: begin
         if (timing_0)
-          ukprdy[port] <= 0;
+          ukprdy <= 1'b0;
       end
       S_WAIT: ;
       S_LDI0: begin
@@ -493,18 +494,18 @@ always @(posedge clk) begin
         eot     <= 0;
         nrzrxct <= 0;
         timing  <= 0;
-        ukprdy  <= 0;
+        ukprdy  <= 1'b0;
         dis     <= 1;
       end
       S_RX1: begin
         if (timing_rx) begin
           if (data01) begin
             wk[port]     <= wk[port] - 1 + 16;  // increase by size of CRC16
-            ukprdy[port] <= 1;            // mark valid packet bytes
+            ukprdy <= 1'b1;            // mark valid packet bytes
           end else if (payload && wk[port] > 0)
             wk[port] <= wk[port] - 1;
           else if (eot) begin
-            ukprdy[port] <= 0;
+            ukprdy <= 1'b0;
             delay  <= 1;
           end
         end
@@ -520,11 +521,11 @@ always @(posedge clk) begin
       end
       S_SAVE1: begin
         addrb <= inst;
-        save[port] <= 1;
+        save <= 1'b1;
       end
       S_LOAD0: begin
         addra <= inst;
-        load[port]  <= 1;
+        load <= 1'b1;
       end
       S_LOAD1: ;
       S_LOAD2: begin
@@ -553,10 +554,10 @@ always @(posedge clk) begin
       else
         nrzrxct <= 0;
       // A stuffed bit holds bitaddr; defer the byte strobe to the next data bit.
-      if (ukprdy[port] && nrzrxct != 6 && bitaddr[2:0] == 3'b000) begin
+      if (ukprdy && nrzrxct != 6 && bitaddr[2:0] == 3'b000) begin
         ukpdat <= data;
         if (wk[port] >= 15)  // ignore last two bytes (CRC of last part-packet)
-          ukpstb[port] <= 1;
+          ukpstb <= 1'b1;
       end
     end
 
@@ -592,15 +593,18 @@ always @(posedge clk) begin
       conct[tp] <= 0;
       connected[tp] <= 0;
       full_speed[tp] <= FULL_SPEED;
-      save[tp] <= 1'b0;
-      load[tp] <= 1'b0;
-      ukpstb[tp] <= 1'b0;
-      ukprdy[tp] <= 1'b0;
-      ukpstart[tp] <= 1'b0;
+      ukpstb <= 1'b0;
+      ukprdy <= 1'b0;
+      ukpstart <= 1'b0;
       constate[tp] <= 4'b1;
       ug[tp] <= 1'b1;
     end
   end  
+end
+
+always @(*) begin
+  portsel = {PORTS{1'b0}};
+  portsel[port] = 1'b1;
 end
 
 endmodule

@@ -96,14 +96,17 @@ enumerate:
 ; IN(0,0), ACK(), configuration descriptor
     call read_control00
 ; the buffer wraps, start reading from byte 14
-    save 4 6               ; interface class
-    save 5 7               ; interface sub-class
-    save 6 0               ; interface protocol
+;    save 4 6               ; interface class
+;    save 5 7               ; interface sub-class
+;    save 6 0               ; interface protocol
     
 ; Figure out the HID type, if any
 	ldtype 0 ; clear the type to start with
 	
+    save 4 6               ; interface class
+    nop
 	load 4
+    save 4 7               ; interface sub-class
 	sub 0x02
 	bz .typearduino
 	sub 0x01	; first byte is 0x03?
@@ -116,10 +119,11 @@ enumerate:
 ;    {8'hff, 8'h5d, 8'h81}: begin
 ;      if (GAME_SUPPORT) typ_next = 3;
 ;      x_input_i  = 1;
-	load 5
+	load 4
+    save 4 0               ; interface protocol
 	sub 0x5d
 	bnz .continue
-	load 6
+	load 4
 	sub 1
 	bz .isxinput
 	sub 0x80
@@ -135,10 +139,11 @@ enumerate:
 ;    {8'h03, 8'hzz, 8'hzz}: if (GAME_SUPPORT)     typ_next = 3;  // other (incl. 8BitDo, D-Input)
 ;    end  // Xbox 360 (incl. 8BitDo, X-Input); wired - protocol 1, wireless - protocol 129
 ;  endcase
-	load 5
+	load 4
+    save 4 0               ; interface protocol
 	sub 1
 	bnz .gamepad
-	load 6
+	load 4
 	sub 1
 	bnz .mouse
 	ldtype 0x01 ; keyboard
@@ -278,7 +283,6 @@ xinput_magic_ready:
 
 ; ---- initialization finished
 init_finished:
-;    save 15 1             ; connected
     ldstate 0x81          ; connected
     bjmp cstart
 
@@ -297,8 +301,8 @@ connected:
 
 ; ---- disconnect and jump start
 connerr:
-;    save 15 0            ; disconnected
     ldstate 0x01         ; disconnected
+    ldtype 0
     bjmp cstart
 
 ; OUT status stage for control reads made before SET_ADDRESS.
