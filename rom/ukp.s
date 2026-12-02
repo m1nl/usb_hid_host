@@ -17,14 +17,13 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; ---------------------------------------------------------------------------
 
-; FIXME - move wait_set_address into the state machine
-
 cstart:
 ; ---- start with high impedance
     hiz
 
 ; ---- set interrupt transfer interval
-    load 13
+;    load 6
+	call getpollinterval	
     
 cstart2:
 	nextport
@@ -40,7 +39,10 @@ cstart2:
     ; 5 - enumeration sequence then begin 2nd reset, then 20ms wait
     ; 6 - 40ms of SoF / KeepAlives then move to state 7 to initialise 
     ; 7 - initalisation / connected
-    bc connected
+
+    bc connected ; Could remove this and use the state machine's last state -
+                 ; but this way we could re-use the state machine register once connected.
+
     bstate disconnected waitpassive waitpassive waitactive waitpassive waitactive connected
 
 ; --- wait w ms, with or without sending SoFs / KeepAlives in the meantimes.
@@ -56,7 +58,6 @@ waitpassive:
 	bjmp cstart2
 
 disconnected:
-;    bc connected
     be cstart
 ; ---- wait 200ms after device attached
     save 15 0             ; disconnected, reset watchdog
@@ -99,14 +100,13 @@ enumerate:
 ;    save 4 6               ; interface class
 ;    save 5 7               ; interface sub-class
 ;    save 6 0               ; interface protocol
+; (instead of saving these permanently, we save them one at a time to reg 4, then load and compare.)
     
 ; Figure out the HID type, if any
-	ldtype 0 ; clear the type to start with
-	
     save 4 6               ; interface class
-    nop
+	settype 0x4 ; clear the type to start with
 	load 4
-    save 4 7               ; interface sub-class
+    save 4 7               ; prepare interface sub-class
 	sub 0x02
 	bz .typearduino
 	sub 0x01	; first byte is 0x03?
@@ -114,11 +114,8 @@ enumerate:
 	sub 0xfc    ; first byte is 0xff?
 	; if the device is unsupported or DFU, go to start to make it timeout
 	bnz cstart
-	
-;    {8'hff, 8'h5d, 8'h01},
-;    {8'hff, 8'h5d, 8'h81}: begin
-;      if (GAME_SUPPORT) typ_next = 3;
-;      x_input_i  = 1;
+
+;  If we have {8'hff, 8'h5d, 8'h01} or {8'hff, 8'h5d, 8'h81} we have a gamepad using x_input mode.
 	load 4
     save 4 0               ; interface protocol
 	sub 0x5d
@@ -129,16 +126,13 @@ enumerate:
 	sub 0x80
 	bnz .continue
 .isxinput:
-	ldtype 0x7  ;  Gamepad with x_input
+	settype 0x7  ;  Gamepad with x_input
 	bjmp .continue
 
 .type03:
-;  casez ({regs[4], regs[5], regs[6]})
 ;    {8'h03, 8'h01, 8'h01}: if (KEYBOARD_SUPPORT) typ_next = 1;  // keyboard
 ;    {8'h03, 8'h01, 8'hzz}: if (MOUSE_SUPPORT)    typ_next = 2;  // mouse
 ;    {8'h03, 8'hzz, 8'hzz}: if (GAME_SUPPORT)     typ_next = 3;  // other (incl. 8BitDo, D-Input)
-;    end  // Xbox 360 (incl. 8BitDo, X-Input); wired - protocol 1, wireless - protocol 129
-;  endcase
 	load 4
     save 4 0               ; interface protocol
 	sub 1
@@ -146,37 +140,43 @@ enumerate:
 	load 4
 	sub 1
 	bnz .mouse
-	ldtype 0x01 ; keyboard
+	settype 0x01 ; regular keyboard
 	bjmp .continue
 	
 .mouse:
-	ldtype 0x02 ; mouse
+	settype 0x02 ; mouse
 	bjmp .continue
 
 .gamepad:
-	ldtype 0x03
+	settype 0x03 ; regular gamepad
 	bjmp .continue
 	
 .typearduino:
 ;  arduino_keyboard <= FORCE_ARDUINO_KEYBOARD && KEYBOARD_SUPPORT &&
 ;                      (vid == 16'h2341 || vid == 16'h1b4f) &&
 ;                      {regs[4], regs[5], regs[6]} == 24'h020000;
-	load 5
+	load 4
+	save 4 0
 	bnz .continue
-	load 6
+	load 4
 	bnz .continue
 	load 1
 	sub 0x23
-	; FIXME - compare arduino VID/PID
+	bnz	.typearduino2
+	load 0
+	sub 0x41
+	bnz .continue
+	settype 0x05	; Arduino | Keyboard
+	bjmp .continue
 	
-	ldtype 0x05	; Arduino | Keyboard
-
-; // The fixed configuration read sees CDC's IAD instead of the HID interface.
-;  if (arduino_keyboard) begin
-;    typ_next = 1;
-;    x_input_i = 0;
-;  end
-;end
+.typearduino2:
+	load 1
+	sub 0x1b
+	bnz	.continue
+	load 0
+	sub 0x4f
+	bnz .continue	
+	settype 0x05	; Arduino | Keyboard
 
 .continue:    
     call status_read00    ; complete control read before the next reset/request
@@ -217,8 +217,9 @@ address_recovery:
     bstall connerr        ; mandatory configuration request
 
 ; skip HID initialization for Xbox 360-compatbile controllers
-    load 12
-    bnz xinput_init
+    load 5
+    sub 0x7 ; gamepad with xinput?
+    bz xinput_init
 
 ; SET_IDLE (1, 0)
     call setup_frame10
@@ -283,7 +284,7 @@ xinput_magic_ready:
 
 ; ---- initialization finished
 init_finished:
-    ldstate 0x81          ; connected
+    setstate 0x81          ; connected
     bjmp cstart
 
 ; ---- interrupt polling
@@ -301,8 +302,8 @@ connected:
 
 ; ---- disconnect and jump start
 connerr:
-    ldstate 0x01         ; disconnected
-    ldtype 0
+    setstate 0x01         ; disconnected
+    settype 0
     bjmp cstart
 
 ; OUT status stage for control reads made before SET_ADDRESS.
@@ -604,8 +605,8 @@ sendack:
 frame:
     wait	; fall through into SoF
     nextport              ; Make sure we don't choke off keepalives for the other port.
-    bc sof2               ; FIXME - this is dependent upon there being two ports!
-    nextport              ; Perhaps add a complementary "prevport" instruction?
+    bc sof2               ; FIXME - only works for 2 ports!
+    nextport              ; return to the current port
 sof:
     be connerr
     bnf keep_alive
@@ -670,5 +671,64 @@ setup_frame10:
     call frame
     call setup10
     ret
+
+; set polling interval depending on typ_next, full_speed, x_input, VID, PID
+getpollinterval:
+
+;  casez ({nexttype[1:0], full_speed[port], x_input, vid, pid})
+;    {2'bzz, 1'b0, 1'bz, 16'hzzzz, 16'hzzzz}: begin
+
+	bnf	polllowspeed
+	
+;    {2'b01, 1'b1, 1'b0, 16'hzzzz, 16'hzzzz}: begin
+;      polling_interval <= 4'd1;   // 1ms for full-speed keyboard
+
+	load 5
+	sub 1
+	bnz .pollnotkeyboard
+	ldi 1
+	ret
+.pollnotkeyboard:
+;    {2'b10, 1'b1, 1'b0, 16'hzzzz, 16'hzzzz}: begin
+;      polling_interval <= 4'd2;   // 2ms for full-speed mouse
+	sub 1
+	bnz .pollnotmouse
+	ldi 2 
+	ret
+.pollnotmouse:
+;    {2'b11, 1'b1, 1'bz, 16'h2dc8, 16'hzzzz}: begin
+;      polling_interval <= 4'd2;   // 2ms for 8BitDo
+	sub 1 ; type == 3 (gamepad without xinput)?
+	bz .pollcont8bitdogp
+	sub 4 ; type == 7 (gamepad with xinput)?
+	bnz .pollnot8bitdogp
+.pollcont8bitdogp:
+	load 1
+	sub 0x2d
+	bnz .pollnot8bitdogp
+	load 0
+	sub 0xc8
+	bnz .pollnot8bitdogp
+	ldi 2
+	ret
+
+.pollnot8bitdogp:
+;    {2'b11, 1'b1, 1'b1, 16'hzzzz, 16'hzzzz}: begin
+;      polling_interval <= 4'd4;   // 4ms for other Xbox-compatible controllers
+	load 5
+	sub 0x7
+	bnz .polldefault
+	ldi 4
+	ret
+	
+.polldefault:
+;      polling_interval <= 4'd8;   // 8ms by default
+	ldi 8
+	ret
+
+polllowspeed:
+;      polling_interval <= 4'd10;  // 10ms for low-speed devices
+	ldi 0x10
+	ret
 
 prgend:

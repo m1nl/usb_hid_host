@@ -27,8 +27,8 @@ import os
 import shutil
 import sys
 
-branchalign = 4
-branchalignlog2 = 2
+branchalign = 8
+branchalignlog2 = 3
 
 instructions = {
     "nop": 0,
@@ -48,7 +48,7 @@ instructions = {
     "wait": 0x0e,
     "load": 0x0f,
     "be": 0x09,
-    "ldstate": 0x11,
+    "setstate": 0x11,
     "bc": 0x19,
     "bnak": 0x29,
     "bstall": 0x39,
@@ -58,8 +58,9 @@ instructions = {
     "bjmp": 0x79,
     "nextport": 0x10,
     "nextstate": 0x20,
+    "ldtype": 0x30,
     "sub": 0x21,
-    "ldtype": 0x31,
+    "settype": 0x31,
     "bstate": 0xf9
 }
 

@@ -32,7 +32,6 @@ module usb_hid_host #(
 ) (
   input wire clk,    // 60MHz clock when FULL_SPEED=1, otherwise 12MHz
   input wire reset,  // reset
-  input wire cs,     // chip select
 
   input  wire [PORTS-1:0] usb_dm_i, usb_dp_i,  // USB D- and D+
   output wire [PORTS-1:0] usb_dm_o, usb_dp_o,  // USB D- and D+
@@ -59,22 +58,18 @@ module usb_hid_host #(
   output wire [PORTS*4-1:0] game_extra,                                          // extra buttons
 
   // debug
-  output wire [63:0] dbg_hid_report,  // last HID report
-
-  // rom
-  output wire [10:0] rom_addr,
-  input  wire [7:0] rom_dout,
-  output wire       rom_en,
-  output wire [PORTS-1:0] full_speed
+  output wire [63:0] dbg_hid_report  // last HID report
 );
 
 reg jtag_reset=0;
+
+wire [PORTS-1:0] full_speed;
 
 wire ukprdy;
 wire ukpstb;
 wire ukpstart;
 wire [7:0] ukpdat;
-wire [3:0] addra;
+wire [2:0] addra;
 wire [3:0] addrb;
 wire save;
 wire load;
@@ -83,9 +78,21 @@ wire [7:0] load_data;
 
 integer ldm_j;
 
-wire [PORTS*4-1:0] typ_next;
+wire [PORTS*3-1:0] typ_next;
 wire [PORTS-1:0] portsel;
 wire [$clog2(PORTS-1):0] port;
+
+// rom
+wire [10:0] rom_addr;
+wire [7:0] rom_dout;
+wire       rom_en;
+
+usb_hid_host_rom rom (
+  .clk(clk),
+  .addr(rom_addr),
+  .dout(rom_dout),
+  .en(rom_en)
+);
 
 ukp #(
   .PORTS(PORTS),
@@ -93,7 +100,6 @@ ukp #(
 ) ukp (
   .reset(reset | jtag_reset),
   .clk(clk),
-  .cs(cs),
   .usb_dp_i(usb_dp_i),
   .usb_dm_i(usb_dm_i),
   .usb_dp_o(usb_dp_o),
@@ -139,7 +145,6 @@ hid #(
 ) hid1 (
   .clk(clk),
   .reset(reset),
-  .cs(cs),
 
   .typ(type),
   .full_report(full_report),

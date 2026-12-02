@@ -18,6 +18,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // ---------------------------------------------------------------------------
 
+// Changes by AMR, Nov/Dec 26.
+//   Allowed multiple ports to be serviced by one instance
+//   Increased opcode width to 8 bits
+//   Duplicated W register, one per port
+//   Added NEXTPORT instructions
+//   Added a per-port 3-bit "state machine" register, used for indexed branch
+//   Added SETSTATE, NEXTSTATE instructions for state machine register.
+//   Add SUB instruction used for comparing VID / PID
+//   Added SETTYPE instruction to set keyboard/mouse/gamepad/x_input/arduino flags.
+
+// UKP command sequencer supports the folowing opcodes:
+// 
+// xx00 0000 - NOP
+// 
+// xx00 0001 - LDI      - load the next byte into the W register
+// xxxx 0010 - START    - begin a read transaction
+// xxxx 0011 - OUT4     - write 2 pairs of 4 bits to the p & m lines (allows writing single-ended values) 
+// xxxx 0100 - OUT0     - currently redundant
+// xxxx 0101 - HIZ      - disable drivers
+// xxxx 0110 - OUTB     - write 8 bits of differential data
+// xxxx 0111 - RET      - jump to contents of the top link register, pulling contents of 2nd link register
+// xxxx 1000 - CALL     - push next PC to top link register, pushing existing contents to 2nd link register
+// 0ccc 1001 - Bx       - conditional branch:
+//    Condition codes:
+//    0 : BE     -  error (eop, connected && !di, !FULL_SPEED && |dpi
+//    1 : BC     -  connected
+//    2 : NAK    -  nak received
+//    3 : STALL  -  stall received
+//    4 : NZ     -  W register is non-zero
+//    5 : Z      -  W regsiter is zero
+//    6 : Full speed
+//    7 : JMP    -  always branch
+// xxxx 1010 - OUTR     - currently redundant
+// xxxx 1011 - DEC      - reduce W register by 1
+// xxxx 1100 - SAVE     - Save an incoming data word to register n
+// xxxx 1110 - WAIT     - Wait for the next frame interval
+// xxxx 1111 - LOAD     - Load the contents of register n
+
+// xx01 0000 - NEXTPORT
+// xx01 0001 - SETCONNECT - low bit to port's "connected" flag.
+// xx10 0001 - SUB      - subtract literal value from W
+// xx11 0001 - SETTYPE  - store literal value to the port's type register
+
+
 `default_nettype none
 `timescale 1ns / 1ps
 
@@ -27,7 +71,6 @@ module ukp #(
 ) (
   input wire clk,
   input wire reset,
-  input wire cs,
 
   input  wire [PORTS-1:0] usb_dm_i, usb_dp_i, // USB D- and D+
   output wire [PORTS-1:0] usb_dm_o, usb_dp_o, // USB D- and D+
@@ -38,7 +81,7 @@ module ukp #(
   output reg  ukpstart, // marks start of read transaction
   output reg  [7:0] ukpdat,   // output data when ukpstb = 1
 
-  output reg  [3:0] addra,
+  output reg  [2:0] addra,
   output reg  [3:0] addrb,
   output reg  save,
   output reg  load,
@@ -49,7 +92,7 @@ module ukp #(
   output wire       rom_en,
 
   output reg  [PORTS-1:0] connected,
-  output reg [PORTS*4-1:0] typ,
+  output reg [PORTS*3-1:0] typ,
   output reg  [PORTS-1:0] full_speed,
   output wire [PORTS-1:0] connerr,
   output wire busy,
@@ -75,7 +118,8 @@ wire       timing_0, timing_1, timing_rx;
 
 reg  [7:0] insth;  // current instruction
 reg  [7:0] wk [PORTS-1:0];  // W register
-reg  [3:0] constate [PORTS-1:0]; // Connection state
+reg  [2:0] hidstate;
+reg  [2:0] constate [PORTS-1:0]; // Connection state
 reg  [7:0] sb;  // out value
 reg  [2:0] sadr;  // out4 / outb write ptr
 reg  [7:0] data;  // received data
@@ -283,7 +327,7 @@ always @(*) begin
         if (cond) begin
           state_next = S_OPCODE;
           pc_override = 1;
-          pc_next    = {1'b0,inst_high, inst, 2'b0};
+          pc_next    = {inst_high, inst, 3'b0};
         end else begin
           state_next = S_OPCODE;
           pc_step = 4'd1;
@@ -292,7 +336,7 @@ always @(*) begin
       S_B0: begin 
         state_next = S_OPCODE;
         pc_override = 1;
-        pc_next    = {1'b0,inst_high, inst, 2'b0};
+        pc_next    = {inst_high, inst, 3'b0};
       end
       S_RX0: begin
         // dsum == 0 is undefined
@@ -361,7 +405,12 @@ always @(posedge clk) begin
     ug <= 2'b00;
     interval <= 1;
     delay <= 1;
-  end else if (cs) begin
+    ukpstb <= 1'b0;
+    ukprdy <= 1'b0;
+    ukpstart <= 1'b0;
+    port <= 0;
+    portsel <= {{PORTS-1{1'b0}},1'b1};
+  end else begin
     // ensure strobe
     save <= 1'b0;
     load <= 1'b0;
@@ -409,14 +458,17 @@ always @(posedge clk) begin
         case (inst)
           0: begin  // op=NOP, NEXTPORT, NEXTSTATE
             case (inst_high[1:0])
-              00: ;      // NOP
-              01: begin  // NEXTPORT
+              2'b00: ;      // NOP
+              2'b01: begin  // NEXTPORT
+                if(PORTS>1)
+                  portsel <= {portsel[PORTS-2:0],portsel[PORTS-1]};
                 if(port == PORTS-1)
                   port <= 0;
                 else
                   port <= port + 1;
               end
-              02: constate[port] <= constate[port] + 3'b1; // NEXTSTATE
+              2'b10: constate[port] <= constate[port] + 3'b1; // NEXTSTATE
+//              2'b11: wk[port] <= {5'b0,typ[port]};
               default: ;
             endcase
           end
@@ -477,7 +529,7 @@ always @(posedge clk) begin
           end
           2'b10 : wk[port] <= wk[port] - {inst_high,inst}; // SUB
           2'b11 : begin
-            typ[port*4+3:port*4] <= inst[port][3:0]; // LDTYPE
+            typ[port*3+1:port*3] <= inst[port][2:0]; // SETTYPE
           end
           default : ;
         endcase
@@ -517,14 +569,14 @@ always @(posedge clk) begin
         delay <= 1;
       end
       S_SAVE0: begin
-        addra <= inst;
+        addra <= inst[2:0];
       end
       S_SAVE1: begin
         addrb <= inst;
         save <= 1'b1;
       end
       S_LOAD0: begin
-        addra <= inst;
+        addra <= inst[2:0];
         load <= 1'b1;
       end
       S_LOAD1: ;
@@ -593,18 +645,10 @@ always @(posedge clk) begin
       conct[tp] <= 0;
       connected[tp] <= 0;
       full_speed[tp] <= FULL_SPEED;
-      ukpstb <= 1'b0;
-      ukprdy <= 1'b0;
-      ukpstart <= 1'b0;
       constate[tp] <= 4'b1;
       ug[tp] <= 1'b1;
     end
   end  
-end
-
-always @(*) begin
-  portsel = {PORTS{1'b0}};
-  portsel[port] = 1'b1;
 end
 
 endmodule

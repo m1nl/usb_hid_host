@@ -22,8 +22,6 @@ module top (
     assign usb_pull_dp = 2'b0;
     assign usb_pull_dn = 2'b0;
     assign usb_tx = 1'b1; // UART idle
-    assign usb_dp[1] = 1'bz;
-    assign usb_dn[1] = 1'bz;
 
     wire sys_resetn;
     wire clk_usb;
@@ -32,13 +30,12 @@ module top (
     wire [2:0] mouse_btn;
     wire game_l, game_r, game_u, game_d;
     wire game_a, game_b, game_x, game_y;
-    wire usb_dm_o, usb_dp_o, usb_oe;
-    wire [9:0] rom_addr;
-    wire [3:0] rom_dout;
-    wire rom_en;
+    wire [1:0] usb_dm_o, usb_dp_o, usb_oe;
 
-    assign usb_dn[0] = usb_oe ? usb_dm_o : 1'bz;
-    assign usb_dp[0] = usb_oe ? usb_dp_o : 1'bz;
+    assign usb_dn[0] = usb_oe[0] ? usb_dm_o[0] : 1'bz;
+    assign usb_dp[0] = usb_oe[0] ? usb_dp_o[0] : 1'bz;
+    assign usb_dn[1] = usb_oe[1] ? usb_dm_o[1] : 1'bz;
+    assign usb_dp[1] = usb_oe[1] ? usb_dp_o[1] : 1'bz;
 
     pll_usb pll_usb(
         .clkin(clk),
@@ -46,9 +43,9 @@ module top (
         .locked(sys_resetn)
     );
 
-    usb_hid_host #(.FULL_SPEED(1)) usb (
-        .clk(clk_usb), .reset(~sys_resetn), .cs(1'b1),
-        .usb_dm_i(usb_dn[0]), .usb_dp_i(usb_dp[0]),
+    usb_hid_host #(.PORTS(2),.FULL_SPEED(1)) usb (
+        .clk(clk_usb), .reset(~sys_resetn),
+        .usb_dm_i(usb_dn), .usb_dp_i(usb_dp),
         .usb_dm_o(usb_dm_o), .usb_dp_o(usb_dp_o), .usb_oe(usb_oe),
         .typ(usb_type), .full_report(),
         .connerr(), .busy(),
@@ -59,12 +56,7 @@ module top (
         .game_l(game_l), .game_r(game_r), .game_u(game_u), .game_d(game_d),
         .game_a(game_a), .game_b(game_b), .game_x(game_x), .game_y(game_y),
         .game_sel(), .game_sta(), .game_extra(),
-        .dbg_hid_report(), .dbg_hid_regs(),
-        .rom_addr(rom_addr), .rom_dout(rom_dout), .rom_en(rom_en)
-    );
-
-    usb_hid_host_rom rom (
-        .clk(clk_usb), .addr(rom_addr), .dout(rom_dout), .en(rom_en)
+        .dbg_hid_report()
     );
 
     // Show the current decoded input directly, without stretching or latching.

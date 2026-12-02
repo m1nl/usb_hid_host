@@ -31,7 +31,6 @@ module hid #(
 ) (
   input wire clk,    // 60MHz clock when FULL_SPEED=1, otherwise 12MHz
   input wire reset,  // reset
-  input wire cs,     // chip select
 
   // key_*, mouse_*, game_* valid depending on typ
   output reg  [1:0] typ,    // device type. 0: no device, 1: keyboard, 2: mouse, 3: gamepad
@@ -60,13 +59,13 @@ module hid #(
   
   input wire [$clog2(PORTS-1):0] port,
   input wire [PORTS-1:0] portsel,
-  input wire [PORTS*4-1:0] typ_next,
+  input wire [PORTS*3-1:0] typ_next,
   input wire       ukprdy,
   input wire       ukpstb,
   input wire       ukpstart,
   input wire [7:0] ukpdat,
-  input wire [3:0] addra,
-  input wire [3:0] addrb,
+  input wire [2:0] addra,
+  input wire [2:0] addrb,
   input wire       save,
   input wire       load,
   output reg [7:0] load_data,
@@ -94,8 +93,10 @@ reg [15:0] pidreg [PORTS-1:0];// = {regs[3], regs[2]};
 
 // (Now done in software)
 
-wire arduino_keyboard = typ_next[port*4+3];
-wire x_input = typ_next[port*4+2];
+wire [2:0] nexttype = typ_next[port*3+2:port*3];
+
+wire arduino_keyboard = nexttype[2] & ~nexttype[1]; // Not mouse or gamepad
+wire x_input = &nexttype;
 
 assign dbg_hid_report = {dat[7], dat[6], dat[5], dat[4], dat[3], dat[2], dat[1], dat[0]};
 
@@ -133,8 +134,7 @@ always @(posedge clk) begin
     4'd2 : load_data <= pid[7:0];
     4'd3 : load_data <= pid[15:8];
     4'd4 : load_data <= tmp;
-    4'd12: load_data <= x_input ? 8'b1 : 8'b0;
-    4'd13: load_data <= {4'b0, polling_interval};
+    4'd5 : load_data <= {5'b0, nexttype};
     default: load_data <= 8'bxxxxxxxx;
   endcase
 end
@@ -189,7 +189,7 @@ always @(posedge clk) begin
       dat_idx <= dat_idx - crc_tail;
 
       if (connected[port]) begin  // change typ after a first valid report
-        typ         <= typ_next[port*4+1:port*4];
+        typ         <= nexttype[1:0];
         full_report <= 1'b1;
       end
     end
@@ -199,7 +199,7 @@ always @(posedge clk) begin
   if (reset || connerr[port] || (!connected[port] && connected_r[port])) begin
     for (j = 0; j < 8; j = j + 1)
       dat[j] <= 8'b0;
-    typ         <= typ_next[port*4+1:port*4];
+    typ         <= nexttype[1:0];
     full_report <= connerr[port] | (!connected[port] && connected_r[port]);
   end
 end
@@ -236,46 +236,20 @@ end
 always @(posedge clk) begin
   if (!connected[port] || reset) begin  // Wrap-around when enumeration didn't finish
       report_mask <= 16'b1111111111111111;
-  end else if (arduino_keyboard) begin
-    report_mask <= 16'b0000000111111110;  // skip report ID; pack modifiers/reserved/six keys
 
   end else begin
-    casez ({typ_next, x_input, vid, pid})
-      {2'b11, 1'b0, 16'h2dc8, 16'h9020}: begin  // 8BitDo Micro in D-Input mode
+    casez ({nexttype, vid, pid})
+      {3'b101, 16'hzzzz, 16'hzzzz}:  // Arduino keyboard
+        report_mask <= 16'b0000000111111110;  // skip report ID; pack modifiers/reserved/six keys
+      {3'b011, 16'h2dc8, 16'h9020}:  // 8BitDo Micro in D-Input mode
         report_mask <= 16'b0000001100000010;
-      end
-      {2'b11, 1'b1, 16'hzzzz, 16'hzzzz}: begin  // X-Input
+      {3'b111, 16'hzzzz, 16'hzzzz}: // X-Input
         report_mask <= 16'b0000001010111101;
-      end
       default: begin                            // By default assume only 8 bytes in HID report
         report_mask <= 16'b0000000011111111;
       end
     endcase
   end
-end
-
-// set polling interval depending on typ_next, full_speed, x_input, VID, PID
-always @(posedge clk) begin
-  casez ({typ_next, full_speed[port], x_input, vid, pid})
-    {2'bzz, 1'b0, 1'bz, 16'hzzzz, 16'hzzzz}: begin
-      polling_interval <= 4'd10;  // 10ms for low-speed devices
-    end
-    {2'b10, 1'b1, 1'b0, 16'hzzzz, 16'hzzzz}: begin
-      polling_interval <= 4'd2;   // 2ms for full-speed mouse
-    end
-    {2'b01, 1'b1, 1'b0, 16'hzzzz, 16'hzzzz}: begin
-      polling_interval <= 4'd1;   // 1ms for full-speed keyboard
-    end
-    {2'b11, 1'b1, 1'bz, 16'h2dc8, 16'hzzzz}: begin
-      polling_interval <= 4'd2;   // 2ms for 8BitDo
-    end
-    {2'b11, 1'b1, 1'b1, 16'hzzzz, 16'hzzzz}: begin
-      polling_interval <= 4'd4;   // 4ms for other Xbox-compatible controllers
-    end
-    default: begin
-      polling_interval <= 4'd8;   // 8ms by default
-    end
-  endcase
 end
 
 // module outputs
