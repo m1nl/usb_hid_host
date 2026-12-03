@@ -234,7 +234,14 @@ always @(posedge clk) begin
       game_y[port] <= game_y_i;
       game_sta[port] <= game_sta_i;
       game_sel[port] <= game_sel_i;
+`ifdef YOSYS
       game_extra[port*4+3:port*4] <= game_extra_i;
+`else
+      if(port[0])
+        game_extra[7:4] <= game_extra_i;
+      else
+        game_extra[3:0] <= game_extra_i;
+`endif
     end
 
     typ <= hidtype;

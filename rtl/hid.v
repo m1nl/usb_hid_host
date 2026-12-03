@@ -93,8 +93,11 @@ reg [15:0] pidreg [PORTS-1:0];// = {regs[3], regs[2]};
 
 // (Now done in software)
 
+`ifdef YOSYS
 wire [2:0] nexttype = typ_next[port*3+2:port*3];
-
+`else
+wire [2:0] nexttype = port[0] ? typ_next[5:3] : typ_next[2:0];
+`endif
 wire arduino_keyboard = nexttype[2] & ~nexttype[1]; // Not mouse or gamepad
 wire x_input = &nexttype;
 
