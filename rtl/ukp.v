@@ -23,9 +23,7 @@
 //   Increased opcode width to 8 bits
 //   Duplicated W register, one per port
 //   Added NEXTPORT instructions
-//   Added a per-port 3-bit "state machine" register, used for indexed branch
-//   Added SETSTATE, NEXTSTATE instructions for state machine register.
-//   Add SUB instruction used for comparing VID / PID
+//   Added SUB instruction used for comparing VID / PID
 //   Added SETTYPE instruction to set keyboard/mouse/gamepad/x_input/arduino flags.
 
 // UKP command sequencer supports the folowing opcodes:
@@ -82,7 +80,7 @@ module ukp #(
   output reg  [7:0] ukpdat,   // output data when ukpstb = 1
 
   output reg  [2:0] addra,
-  output reg  [3:0] addrb,
+  output reg  [2:0] addrb,
   output reg  save,
   output reg  load,
   input  wire [7:0] load_data,
@@ -118,8 +116,6 @@ wire       timing_0, timing_1, timing_rx;
 
 reg  [7:0] insth;  // current instruction
 reg  [7:0] wk [PORTS-1:0];  // W register
-reg  [2:0] hidstate;
-reg  [2:0] constate [PORTS-1:0]; // Connection state
 reg  [7:0] sb;  // out value
 reg  [2:0] sadr;  // out4 / outb write ptr
 reg  [7:0] data;  // received data
@@ -279,7 +275,7 @@ always @(*) begin
       S_OPCODE: begin
         case (inst)
           0: ;  // op=NOP
-          1: state_next = S_LDI0;  // op=LDI, LDSTATE
+          1: state_next = S_LDI0;  // op=LDI, SETSTATE, SETCONNECT
           2: ;  // op=START
           3: state_next = S_TX0;  // op=OUT4
           4: ;
@@ -290,12 +286,8 @@ always @(*) begin
           6: state_next = S_TX0;  // op=OUTB
           7: begin pc_override = 1; pc_next = wpc[0]; end  // op=RET
           8: state_next = S_B0;  // op=CALL
-          9: begin
-            state_next = S_BX;  // op=BX
-            if(inst_high[3])    // op=BSTATE (advance 0-7 bytes according to constate register, and fetch branch target)
-              pc_step = constate[port];
-         end
-          10: state_next = S_LOAD0;  // op=OUTR
+          9: state_next = S_BX;  // op=BX
+//          10: state_next = S_LOAD0;  // op=OUTR
           11: ;  // op=DEC
           12: state_next = S_SAVE0;  // op=SAVE
           13: begin
@@ -456,7 +448,7 @@ always @(posedge clk) begin
       S_OPCODE: begin
         insth <= {inst_high,inst};
         case (inst)
-          0: begin  // op=NOP, NEXTPORT, NEXTSTATE
+          0: begin  // op=NOP, NEXTPORT
             case (inst_high[1:0])
               2'b00: ;      // NOP
               2'b01: begin  // NEXTPORT
@@ -467,8 +459,6 @@ always @(posedge clk) begin
                 else
                   port <= port + 1;
               end
-              2'b10: constate[port] <= constate[port] + 3'b1; // NEXTSTATE
-//              2'b11: wk[port] <= {5'b0,typ[port]};
               default: ;
             endcase
           end
@@ -523,8 +513,7 @@ always @(posedge clk) begin
         case(insth[5:4])
           2'b00 : wk[port] <= {inst_high,inst};            // LDI
           2'b01 : begin                                    // LDSTATE
-            constate[port]  <= inst[3:0];
-            connected[port] <= inst_high[3];
+            connected[port] <= inst[0];
             conct[port]     <= 0;
           end
           2'b10 : wk[port] <= wk[port] - {inst_high,inst}; // SUB
@@ -572,7 +561,7 @@ always @(posedge clk) begin
         addra <= inst[2:0];
       end
       S_SAVE1: begin
-        addrb <= inst;
+        addrb <= inst[2:0];
         save <= 1'b1;
       end
       S_LOAD0: begin
@@ -645,7 +634,6 @@ always @(posedge clk) begin
       conct[tp] <= 0;
       connected[tp] <= 0;
       full_speed[tp] <= FULL_SPEED;
-      constate[tp] <= 4'b1;
       ug[tp] <= 1'b1;
     end
   end  

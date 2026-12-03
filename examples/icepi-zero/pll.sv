@@ -23,7 +23,7 @@ EHXPLLL #(
         .CLKI_DIV(5),
         .CLKOP_ENABLE("ENABLED"),
         .CLKOP_DIV(10),
-        .CLKOP_CPHASE(4),
+        .CLKOP_CPHASE(9),
         .CLKOP_FPHASE(0),
         .FEEDBK_PATH("CLKOP"),
         .CLKFB_DIV(6)

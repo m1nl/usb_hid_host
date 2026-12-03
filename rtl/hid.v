@@ -204,9 +204,6 @@ always @(posedge clk) begin
   end
 end
 
-// classify by INTERFACE_CLASS, INTERFACE_SUBCLASS, INTERFACE_PROTOCOL
-reg x_input_i;
-
 
 // set in_payload and out_payload payload depending on VID, PID
 // ref: https://rayslogic.com/Propeller/USB.htm#USB%20Token

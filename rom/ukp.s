@@ -22,53 +22,55 @@ cstart:
     hiz
 
 ; ---- set interrupt transfer interval
-;    load 6
 	call getpollinterval	
-    
+
 cstart2:
 	nextport
     wait
-    
-    ; Jump table, indexed by state machine register (valid range: 1 - 15. 0 would reference the jump instruction itself)
-    
-    ; States are:
-    ; 1 - initial state, no connection
-    ; 2 - wait 200ms then move to state 3 for reset
-    ; 3 - Assert SEZ then wait 20ms to reset device
-    ; 4 - 40ms of SoF / KeepAlive messages then move to state 5 to enumerate
-    ; 5 - enumeration sequence then begin 2nd reset, then 20ms wait
-    ; 6 - 40ms of SoF / KeepAlives then move to state 7 to initialise 
-    ; 7 - initalisation / connected
 
-    bc connected ; Could remove this and use the state machine's last state -
-                 ; but this way we could re-use the state machine register once connected.
+    bc connected 
 
-    bstate disconnected waitpassive waitpassive waitactive waitpassive waitactive connected
-
-; --- wait w ms, with or without sending SoFs / KeepAlives in the meantimes.
-waitactive:
-	call sof
-waitpassive:
-	dec
-	bnz cstart2
-	hiz		; Release reset if exiting reset state, harmless otherwise.
-	ldi 40  ; Default wait if we fall through to another delay
-	nextstate
-    bstate cstart2 cstart2 doreset cstart2 enumerate cstart2 initialise
-	bjmp cstart2
-
-disconnected:
+-- disconnected:
+	settype 0
+	setconnect 0           ; disconnected, reset watchdog
     be cstart
 ; ---- wait 200ms after device attached
-    save 15 0             ; disconnected, reset watchdog
+	
     ldi 200
-	nextstate
-	bjmp cstart2
+.disconnectedwait:
+    call waitwithkeepalive
+    call waitwithkeepalive
+    dec
+    bnz .disconnectedwait
+    call doresetwithkeepalive
+    bjmp enumerate
 
-doreset:
+
+; Reset one port while keeping the other supplied with SoF / keepalive
+doresetwithkeepalive:
 	out4 0x00
 	ldi 20
-	bjmp cstart2
+.resetloop1:
+	call waitwithkeepalive ; Must call once per port
+	call waitwithkeepalive
+	dec
+	bnz .resetloop1
+	
+	hiz
+	
+	ldi 40
+.resetloop2:
+	wait
+	call frame
+	dec
+	bnz .resetactiveloop:
+	ret
+	
+waitwithkeepalive:
+	nextport
+	wait
+	bc sof
+	ret
 
 enumerate:
 ; ---- enumeration sequence
@@ -104,7 +106,7 @@ enumerate:
     
 ; Figure out the HID type, if any
     save 4 6               ; interface class
-	settype 0x4 ; clear the type to start with
+	settype 0x0 ; clear the type to start with
 	load 4
     save 4 7               ; prepare interface sub-class
 	sub 0x02
@@ -181,11 +183,11 @@ enumerate:
 .continue:    
     call status_read00    ; complete control read before the next reset/request
 ; if the device is unsupported or DFU, go to start to make it timeout
-;    load 14
-;    bz cstart
+    load 5
+    bz cstart
 
 ; ---- initialization sequence
-    bjmp doreset            ; reset device again
+    call doresetwithkeepalive            ; reset device again
 
 initialise:
 ; SET_ADDRESS (0, 1)
@@ -284,7 +286,7 @@ xinput_magic_ready:
 
 ; ---- initialization finished
 init_finished:
-    setstate 0x81          ; connected
+    setconnect 1          ; connected
     bjmp cstart
 
 ; ---- interrupt polling
@@ -302,7 +304,7 @@ connected:
 
 ; ---- disconnect and jump start
 connerr:
-    setstate 0x01         ; disconnected
+    setconnect 0          ; disconnected
     settype 0
     bjmp cstart
 
@@ -511,12 +513,49 @@ setup10:
     ret
 
 out1x:
-	; FIXME - deal with out payload here
+	load 1
+;    {16'h2dc8, 16'h301c},8BitDo Ultimate 2C
+;    {16'h2dc8, 16'h310a}:
+;      out_payload[0] = 8'h81;  // OUT endpoint 5 (81 0a)
+;      out_payload[1] = 8'h0a;
+
+	sub 0x2d
+    bnz out1x_not8bitdo
+	load 0
+	sub 0xc8
+	bnz out1x_not8bitdo
+	load 3
+	sub 0x30
+	bnz out1x_not301c
+	load 2
+	sub 0x1c
+	bnz out1x_not8bitdo
 	
+out1xis8bitdo:
     outb 0x80             ; SYNC
     outb 0xe1             ; PID=OUT
-    outr 10               ; ADDR:ENDP
-    outr 11               ; + CRC5
+    outb 0x81             ; ADDR:ENDP
+    outb 0x0a             ; + CRC5
+    out4 0x03             ; EOP
+    hiz
+    ret
+
+out1x_not301c:
+	sub 1
+	bnz out1x_not8bitdo
+	load 2
+	sub 0x0a
+	bz	out1xis8bitdo
+
+out1x_not8bitdo:
+;    default: begin
+;      out_payload[0] = 8'h01;  // OUT endpoint 2 (01 c1) - default
+;      out_payload[1] = 8'hc1;
+
+    outb 0x80             ; SYNC
+    outb 0xe1             ; PID=OUT
+    outb 0x01             ; ADDR:ENDP
+    outb 0xc1             ; + CRC5
     out4 0x03             ; EOP
     hiz
     ret
@@ -546,9 +585,6 @@ in1x:
 ;      in_payload[0] = 8'h01;   // IN endpoint 4 (01 ba)
 ;      in_payload[1] = 8'hba;
 
-;      out_payload[0] = 8'h81;  // OUT endpoint 5 (81 0a)
-;      out_payload[1] = 8'h0a;
-
 	sub 0x2d
     bnz in1x_not8bitdo
 	load 0
@@ -561,10 +597,10 @@ in1x:
 	sub 0x1c
 	bnz in1x_not8bitdo
 	
-is8bitdo:
+in1x_addr1_endp4:
     outb 0x80             ; SYNC
     outb 0x69             ; PID=IN
-    outb 0x01             ; ADDR:ENDP
+    outb 0x01             ; ADDR:ENDP  1 : 4
     outb 0xba             ; + CRC5
     out4 0x03             ; EOP
     hiz
@@ -575,25 +611,26 @@ in1x_not301c:
 	bnz in1x_not8bitdo
 	load 2
 	sub 0x0a
-	bz	is8bitdo
+	bz	in1x_addr1_endp4
 	    
 in1x_not8bitdo:
 ;    default: begin
 ;      in_payload[0] = arduino_keyboard ? 8'h01 : 8'h81;  // IN endpoint 4 or default 1
 ;      in_payload[1] = arduino_keyboard ? 8'hba : 8'h58;;
 
-;      out_payload[0] = 8'h01;  // OUT endpoint 2 (01 c1) - default
-;      out_payload[1] = 8'hc1;
+	load 5
+	sub 5  ; type: keyboard | arduino
+
+	bz in1x_addr1_endp4    ; Arduino keyboards and 8bitdo Ultimate 2C both use endpoint 4.
 
     outb 0x80             ; SYNC
     outb 0x69             ; PID=IN
-    outb 0x81
-    outb 0x58
-;    outr 8                ; ADDR:ENDP
-;    outr 9                ; + CRC5
+    outb 0x81             ; ADDR:ENDP
+    outb 0x58             ; + CRC5
     out4 0x03             ; EOP
     hiz
     ret
+
 
 sendack:
     outb 0x80

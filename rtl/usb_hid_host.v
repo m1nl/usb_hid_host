@@ -39,9 +39,8 @@ module usb_hid_host #(
 
   // key_*, mouse_*, game_* valid depending on typ
   output reg  [1:0] typ,    // device type. 0: no device, 1: keyboard, 2: mouse, 3: gamepad
-  output wire full_report,  // pulse after full report received from device
+  output reg  full_report,  // pulse after full report received from device
   output wire [PORTS-1:0] connerr,      // connection or protocol error
-  output wire [PORTS-1:0] busy,
 
   // keyboard
   output reg [7:0] key_modifiers,
@@ -53,9 +52,9 @@ module usb_hid_host #(
   output reg signed [7:0] mouse_dy,  // signed 8-bit, valid during full_report pulse
 
   // gamepad
-  output wire [PORTS-1:0] game_l, game_r, game_u, game_d,                      // left right up down
-  output wire [PORTS-1:0] game_a, game_b, game_x, game_y, game_sel, game_sta,  // buttons
-  output wire [PORTS*4-1:0] game_extra,                                          // extra buttons
+  output reg [PORTS-1:0] game_l, game_r, game_u, game_d,                      // left right up down
+  output reg [PORTS-1:0] game_a, game_b, game_x, game_y, game_sel, game_sta,  // buttons
+  output reg [PORTS*4-1:0] game_extra,                                          // extra buttons
 
   // debug
   output wire [63:0] dbg_hid_report  // last HID report
@@ -70,11 +69,12 @@ wire ukpstb;
 wire ukpstart;
 wire [7:0] ukpdat;
 wire [2:0] addra;
-wire [3:0] addrb;
+wire [2:0] addrb;
 wire save;
 wire load;
 wire [PORTS-1:0] connected;
 wire [7:0] load_data;
+wire full_report_i;
 
 integer ldm_j;
 
@@ -117,7 +117,7 @@ ukp #(
   .connected(connected),
   .full_speed(full_speed),
   .connerr(connerr),
-  .busy(busy),
+  .busy(),
   .rom_addr(rom_addr),
   .rom_dout(rom_dout),
   .rom_en(rom_en),
@@ -126,14 +126,24 @@ ukp #(
   .port(port)
 );
 
-wire [63:0] dbgreport;
-wire [1:0] type;
+wire [1:0] hidtype;
 wire [7:0] keys [5:0];
 wire [7:0] keymods;
 wire [7:0] mousedx;
 wire [7:0] mousedy;
 wire [2:0] mousebtn;
 
+wire game_l_i;
+wire game_r_i;
+wire game_u_i;
+wire game_d_i;
+wire game_a_i;
+wire game_b_i;
+wire game_x_i;
+wire game_y_i;
+wire game_sel_i;
+wire game_sta_i;
+wire [3:0] game_extra_i;
 
 hid #(
   .FULL_SPEED(FULL_SPEED),
@@ -146,8 +156,8 @@ hid #(
   .clk(clk),
   .reset(reset),
 
-  .typ(type),
-  .full_report(full_report),
+  .typ(hidtype),
+  .full_report(full_report_i),
   .connerr(connerr),
 
   .key_modifiers(keymods),
@@ -157,18 +167,18 @@ hid #(
   .mouse_dx(mousedx),
   .mouse_dy(mousedy),
   
-  .game_l(game_l),
-  .game_r(game_r),
-  .game_u(game_u),
-  .game_d(game_d),
+  .game_l(game_l_i),
+  .game_r(game_r_i),
+  .game_u(game_u_i),
+  .game_d(game_d_i),
 
-  .game_a(game_a),
-  .game_b(game_b),
-  .game_x(game_x),
-  .game_y(game_y),
-  .game_sel(game_sel),
-  .game_sta(game_sta),
-  .game_extra(game_extra),
+  .game_a(game_a_i),
+  .game_b(game_b_i),
+  .game_x(game_x_i),
+  .game_y(game_y_i),
+  .game_sel(game_sel_i),
+  .game_sta(game_sta_i),
+  .game_extra(game_extra_i),
 
   .dbg_hid_report(dbg_hid_report),
 
@@ -189,11 +199,15 @@ hid #(
   .connected(connected)
 );
 
-// Priority encode outputs:
+// latch outputs:
+
+integer i;
 
 always @(posedge clk) begin  
-  if(full_report) begin
-    if(type==2'b01) begin
+  full_report <= 1'b0;
+
+  if(full_report_i) begin
+    if(hidtype==2'b01) begin
       key_0 <= keys[0];
       key_1 <= keys[1];
       key_2 <= keys[2];
@@ -203,17 +217,28 @@ always @(posedge clk) begin
       key_modifiers <= keymods;
     end
     
-    if(type==2'b10) begin
+    if(hidtype==2'b10) begin
       mouse_dx <= mousedx;
       mouse_dy <= mousedy;
       mouse_btn <= mousebtn;
     end
     
-    if(type==2'b11) begin
-// FIXME - latch gamepad outputs here
+    if(hidtype==2'b11) begin
+      game_l[port] <= game_l_i;
+      game_r[port] <= game_r_i;
+      game_u[port] <= game_u_i;
+      game_d[port] <= game_d_i;
+      game_a[port] <= game_a_i;
+      game_b[port] <= game_b_i;
+      game_x[port] <= game_x_i;
+      game_y[port] <= game_y_i;
+      game_sta[port] <= game_sta_i;
+      game_sel[port] <= game_sel_i;
+      game_extra[port*4+3:port*4] <= game_extra_i;
     end
 
-    typ <= type;
+    typ <= hidtype;
+    full_report <= 1'b1;
   end      
 
   if(reset) begin
@@ -227,9 +252,24 @@ always @(posedge clk) begin
     mouse_dx <= 0;
     mouse_dy <= 0;
     mouse_btn <= 0;
-    typ <= 2'b00;  
+    typ <= 2'b00;
   end
 
+  for(i=0;i<PORTS;++i) begin
+    if(reset || !connected[i]) begin
+      game_u[i] <= 0;
+      game_d[i] <= 0;
+      game_l[i] <= 0;
+      game_r[i] <= 0;
+      game_a[i] <= 0;
+      game_b[i] <= 0;
+      game_x[i] <= 0;
+      game_y[i] <= 0;
+      game_sta[i] <= 0;
+      game_sel[i] <= 0;
+      game_extra[i] <= 0;
+    end
+  end
 end
 
 
