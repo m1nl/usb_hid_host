@@ -4,6 +4,13 @@
 
 - Original work by nand2mario, 8/2023
 - Redesign by m1nl, 2/2026
+- Redesign again by Alastair M. Robinson, 11/26
+  - Brought two ports under the control of a single instance, significantly reducing footprint.
+  - More ports would be possible with minor firmware tweaks.
+  - Increased ROM width to 8 bits, added sub instruction, allowing the ukp sequencer to do comparisons and flow control.
+  - Moved device type and poll rate detection into software control.
+  - Added support for one specific composite device (Pi-top keyboard / trackpad).
+  - ROM is now within the hid host module, and no longer needs to be dual-ported to support multiple devices. (This means a core could potential use a second port to update or patch the ROM at runtime.)
 
 This is based on the USB-HID work in:
 - [hi631's NES core for Tang Nano 9K](https://qiita.com/hi631/items/4f263ca676e4be14b9f8)
@@ -16,7 +23,7 @@ Thanks also to [@nitinseshadri](https://github.com/nitinseshadri) for researchin
 
 ## Tested devices
 
-Working:
+Working: (WARNING - may have been broken by AMR's changes - please test!)
 - 8BitDo Pro 3 utilizing bundled 2.4G wireless dongle
 - 8BitDo Ultimate 2C wireless utilizing bundled 2.4G wireless dongle (non-Bluetooth version)
 - Logitech, Inc. Unifying Receiver w/ Y-R0012 
