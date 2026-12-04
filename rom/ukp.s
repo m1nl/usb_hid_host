@@ -622,10 +622,42 @@ in1x_not8bitdo:
 	sub 5  ; type: keyboard | arduino
 
 	bz in1x_addr1_endp4    ; Arduino keyboards and 8bitdo Ultimate 2C both use endpoint 4.
+	
+	; Check for Pi-top keyboard / trackpad, vid 1c40, pid 04d4
+	load 1
+	sub 0x1c
+	bnz	.notpitop
+	load 0
+	sub 0x40
+	bnz .notpitop
+	load 3
+	sub 0x04
+	bnz .notpitop
+	load 2
+	sub 0xd4
+	bnz .notpitop
+	
+	load 5
+	sub 2 ; Currently presenting as a mouse?
+	bz .pitopkeyboard
+	settype 2  ; present as a mouse and read from endpoint 2
 
+.pitopmouse:
     outb 0x80             ; SYNC
     outb 0x69             ; PID=IN
-    outb 0x81             ; ADDR:ENDP
+    outb 0x01             ; ADDR:ENDP  1 : 2
+    outb 0xc1             ; + CRC5
+    out4 0x03             ; EOP
+    hiz
+    ret
+
+.pitopkeyboard:
+	settype 1	; Switch to keyboard and read from endpoint 1
+
+.notpitop:
+    outb 0x80             ; SYNC
+    outb 0x69             ; PID=IN
+    outb 0x81             ; ADDR:ENDP 1 : 1
     outb 0x58             ; + CRC5
     out4 0x03             ; EOP
     hiz
