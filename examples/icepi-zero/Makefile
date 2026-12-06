@@ -1,7 +1,7 @@
 VERILOG_SOURCES := $(wildcard *.v) $(wildcard *.sv) \
-		   ../../rtl/usb_hid_host.v \
-		   ../../rtl/ukp.v \
-		   ../../rtl/hid.v \
+		   ../../rtl/usb_hid_host.sv \
+		   ../../rtl/ukp.sv \
+		   ../../rtl/hid.sv \
 		   ../../rtl/usb_hid_host_rom.v
 OUTPUT := bitstream
 PACKAGE := CABGA256

@@ -623,26 +623,64 @@ in1x_not8bitdo:
 
 	bz in1x_addr1_endp4    ; Arduino keyboards and 8bitdo Ultimate 2C both use endpoint 4.
 	
+	; Check for TMK ADB keyboard / mouse converter vid: 0xfeed pid: 0x0adb
+	load 1
+	sub 0xfe
+	bnz .nottmkadb
+	load 0
+	sub 0xed
+	bnz	.nottmkadb
+	load 3
+	sub 0x0a
+	bnz .nottmkadb
+	load 2
+	sub 0xdb
+	bnz .nottmkadb
+	
+	load 5
+	settype 6
+	sub 1
+	bz .in12	          ; If we did keyboard last time, fetch mouse event from endpont 2...
+	
+	settype 1
+	bjmp .in11            ; ...otherwise fetch keyboard event from endpont 1.
+
+.nottmkadb:
 	; Check for Pi-top keyboard / trackpad, vid 1c40, pid 04d4
 	load 1
 	sub 0x1c
-	bnz	.notpitop
+	bnz	.in11             ; Not a special device, fetch from endpoint 1.
 	load 0
 	sub 0x40
-	bnz .notpitop
+	bnz .in11
 	load 3
 	sub 0x04
-	bnz .notpitop
+	bnz .in11
 	load 2
 	sub 0xd4
-	bnz .notpitop
+	bnz .in11
+
 	
 	load 5
-	sub 2 ; Currently presenting as a mouse?
-	bz .pitopkeyboard
-	settype 2  ; present as a mouse and read from endpoint 2
+	settype 2
+	bz .in12	          ; Currently presenting as unsupported consumer control device? Switch to mouse and get event from endpont 2
 
-.pitopmouse:
+	settype 1
+	sub 1
+	bnz .in11             ; If previous event wasn't mouse or keyboard do keyboard next, fetch from endpont 1
+	
+	; Otherwise, currently presenting as keyboard, do consumer control device (mute/vol keys) and fetch from endpoint 3.
+	settype 0 ; We don't know how to parse this but keyboard locks up if we don't fetch them - so ignore. 
+.in13:
+    outb 0x80             ; SYNC
+    outb 0x69             ; PID=IN
+    outb 0x81             ; ADDR:ENDP  1 : 3
+    outb 0x71             ; + CRC5
+    out4 0x03             ; EOP
+	hiz
+	ret
+
+.in12:
     outb 0x80             ; SYNC
     outb 0x69             ; PID=IN
     outb 0x01             ; ADDR:ENDP  1 : 2
@@ -651,10 +689,7 @@ in1x_not8bitdo:
     hiz
     ret
 
-.pitopkeyboard:
-	settype 1	; Switch to keyboard and read from endpoint 1
-
-.notpitop:
+.in11:
     outb 0x80             ; SYNC
     outb 0x69             ; PID=IN
     outb 0x81             ; ADDR:ENDP 1 : 1

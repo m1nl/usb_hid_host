@@ -207,38 +207,13 @@ always @(posedge clk) begin
   end
 end
 
-
-// set in_payload and out_payload payload depending on VID, PID
-// ref: https://rayslogic.com/Propeller/USB.htm#USB%20Token
-`ifdef COMMENTOUT
-always @(*) begin
-  casez ({vid, pid})
-    {16'h2dc8, 16'h301c},
-    {16'h2dc8, 16'h310a}: begin
-      in_payload[0] = 8'h01;   // IN endpoint 4 (01 ba)
-      in_payload[1] = 8'hba;
-
-      out_payload[0] = 8'h81;  // OUT endpoint 5 (81 0a)
-      out_payload[1] = 8'h0a;
-    end  // 8BitDo Ultimate 2C
-    default: begin
-      in_payload[0] = arduino_keyboard ? 8'h01 : 8'h81;  // IN endpoint 4 or default 1
-      in_payload[1] = arduino_keyboard ? 8'hba : 8'h58;
-
-      out_payload[0] = 8'h01;  // OUT endpoint 2 (01 c1) - default
-      out_payload[1] = 8'hc1;
-    end
-  endcase
-end
-`endif
-
 // set report_mask
 always @(posedge clk) begin
   if (!connected[port] || reset) begin  // Wrap-around when enumeration didn't finish
       report_mask <= 16'b1111111111111111;
-
   end else begin
     casez ({nexttype, vid, pid})
+      {3'b110, 16'hzzzz, 16'hzzzz},  // TMK ADB mouse adapter
       {3'b101, 16'hzzzz, 16'hzzzz}:  // Arduino keyboard
         report_mask <= 16'b0000000111111110;  // skip report ID; pack modifiers/reserved/six keys
       {3'b011, 16'h2dc8, 16'h9020}:  // 8BitDo Micro in D-Input mode

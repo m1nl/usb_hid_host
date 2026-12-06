@@ -282,37 +282,15 @@ end
 
 `ifdef JTAG_DEBUG
 
-wire [69:0] cap_d;
+wire [71:0] cap_d;
 wire [31:0] user_q;
 wire user_upd;
-assign cap_d[1:0] = typ_next[1:0];
-assign cap_d[3:2] = typ_next[5:4];
-assign cap_d[6:4] = mousebtn;
-assign cap_d[11:10] = usb_oe;
-assign cap_d[13:12] = usb_dm_o;
-assign cap_d[15:14] = usb_dp_o;
-assign cap_d[17:16] = usb_dm_i;
-assign cap_d[19:18] = usb_dp_i;
-assign cap_d[29:20] = rom_addr;
-assign cap_d[31:30] = connected;
-assign cap_d[33:32] = load;
-assign cap_d[35:34] = 0;
-assign cap_d[43:36] = load_data;
-assign cap_d[51:44] = typ_next;
-assign cap_d[52] = full_report;
-assign cap_d[53] = port;
-assign cap_d[55:54] = portsel;
-assign cap_d[59:56] = 0;
-assign cap_d[60] = save;
-assign cap_d[61] = ukpstart;
-assign cap_d[62] = ukprdy;
-assign cap_d[63] = ukpstb;
-assign cap_d[65:64] = full_speed;
-assign cap_d[66] = rom_en;
-assign cap_d[67] = jtag_reset;
-assign cap_d[69:68] = connerr;
+assign cap_d[63:0] = dbg_hid_report;
+assign cap_d[69:64] = typ_next;
+assign cap_d[70] = full_report_i;
+assign cap_d[71] = port;
 
-jcapture #(.capturewidth(70),.capturedepth(11)) cap (
+jcapture #(.capturewidth(72),.capturedepth(11)) cap (
   .clk(clk),
   .reset_n(~reset),
   .stb(rom_en),

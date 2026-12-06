@@ -519,7 +519,7 @@ always @(posedge clk) begin
           2'b10 : wk[port] <= wk[port] - {inst_high,inst}; // SUB
           2'b11 : begin
 `ifdef YOSYS
-            typ[port*3+1:port*3] <= inst[2:0]; // SETTYPE
+            typ[port*3+2:port*3] <= inst[2:0]; // SETTYPE
 `else // For diamond compatibility - will need adjusting for more than 2 ports.
             if(port[0])
               typ[5:3] <= inst[2:0];          
