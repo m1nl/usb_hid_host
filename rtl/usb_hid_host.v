@@ -584,6 +584,9 @@ assign timing_rx = timing == 2 && prescaler == 0;
 assign sample       = state == S_RX1 && timing_rx;
 assign transmission = state == S_TX2 && timing_0;
 
+wire tx_byte = insth == 6 || insth == 10;  // OUTB or OUTR
+wire tx_stuff_pending = tx_byte && nrztxct == 6;
+
 // following flags have to be combined with sample
 assign data01  = bitaddr == 16 && (data[3:0] == 4'b0011 || data[3:0] == 4'b1011);
 assign payload = nrzrxct != 6 && bitaddr > 15 && !eop;
@@ -710,7 +713,7 @@ always @(*) begin
         pc_step = 2'd0;
       end
       S_TX2: begin
-        if (sadr == 0 && timing_0)
+        if (sadr == 0 && timing_0 && !tx_stuff_pending)
           state_next = S_OPCODE;
         else
           pc_step = 2'd0;
@@ -959,8 +962,8 @@ always @(posedge clk) begin
         nrztxct <= nrztxct + 1;
       else
         nrztxct <= 0;
-      if (insth == 6 || insth == 10) begin  // op=OUTB, op=OUTR
-        if (nrztxct != 6) begin
+      if (tx_byte) begin
+        if (!tx_stuff_pending) begin
           up <= dbit ?  up : ~up;
           um <= dbit ? ~up :  up;
         end else begin
