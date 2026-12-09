@@ -35,7 +35,6 @@ instructions = {
     "ldi": 0x01,
     "start": 2,
     "out4": 3,
-    "out0": 4,
     "hiz": 5,
     "outb": 6,
     "ret": 7,
@@ -63,10 +62,18 @@ instructions = {
     "settype": 0x31
 }
 
+out_registers = {
+    "w": 0,
+    "token_lo": 1,
+    "token_hi": 2,
+    "protocol_crc_lo": 3,
+    "protocol_crc_hi": 4,
+}
+
 
 def format_instruction(code, operands=None):
     """Format instruction bytes for listing"""
-    if code in [10, 12, 15]:  # outr, save, load
+    if code in [12, 15]:  # save, load
         if operands and len(operands) == 2:
             return f"{code:02x} {int(operands[0]):01x} {int(operands[1]):01x}"
         if operands and len(operands) == 1:
@@ -125,7 +132,7 @@ def main():
                     pc += 2
                 elif code in [12]:  # instructions with operands
                     pc += 3
-                elif code in [1,3,6, 8, 0x0a, 0x0f, 0x11, 0x21, 0x31]:
+                elif code in [1, 3, 6, 8, 0x0a, 0x0f, 0x11, 0x21, 0x31]:
                     pc += 2
                 else:
                     pc += 1
@@ -180,7 +187,15 @@ def main():
                 rom.append(int(tokens[2]))
                 pc += 3
 
-            elif code in [10, 15]:  # outr, load
+            elif code == 0x0a:  # outr
+                if len(tokens) != 2 or tokens[1] not in out_registers:
+                    sys.exit(f"Invalid OUTR selector: {line}")
+                selector = out_registers[tokens[1]]
+                bytes_str = f"{code:02x} {selector:02x}"
+                rom.append(selector)
+                pc += 2
+
+            elif code == 15:  # load
                 if len(tokens) != 2:
                     sys.stderr.write(f"Malformed instruction: {line}\n")
                     sys.exit(1)

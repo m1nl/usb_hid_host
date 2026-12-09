@@ -202,11 +202,21 @@ hid #(
 // latch outputs:
 
 integer i;
+reg [$clog2(PORTS-1):0] keyboard_port;
+reg [$clog2(PORTS-1):0] mouse_port;
+reg keyboard_active;
+reg mouse_active;
+wire [PORTS-1:0] port_down = ~connected | connerr;
+wire report_ready = full_report_i && (!port_down[port] || hidtype == 2'b11);
+// Leave an idle cycle between the two releases from a composite device.
+wire release_slot = !report_ready && !full_report;
+wire release_keyboard = release_slot && keyboard_active && port_down[keyboard_port];
+wire release_mouse = release_slot && !release_keyboard && mouse_active && port_down[mouse_port];
 
 always @(posedge clk) begin  
   full_report <= 1'b0;
 
-  if(full_report_i) begin
+  if (report_ready) begin
     if(hidtype==2'b01) begin
       key_0 <= keys[0];
       key_1 <= keys[1];
@@ -215,12 +225,16 @@ always @(posedge clk) begin
       key_4 <= keys[4];
       key_5 <= keys[5];
       key_modifiers <= keymods;
+      keyboard_port <= port;
+      keyboard_active <= 1'b1;
     end
     
     if(hidtype==2'b10) begin
       mouse_dx <= mousedx;
       mouse_dy <= mousedy;
       mouse_btn <= mousebtn;
+      mouse_port <= port;
+      mouse_active <= 1'b1;
     end
     
     if(hidtype==2'b11) begin
@@ -246,20 +260,22 @@ always @(posedge clk) begin
 
     typ <= hidtype;
     full_report <= 1'b1;
-  end      
+  end else if (release_keyboard || release_mouse) begin
+    typ <= release_keyboard ? 2'b01 : 2'b10;
+    full_report <= 1'b1;
+  end
 
-  if(reset) begin
-    key_modifiers <= 0;
-    key_0 <= 0;
-    key_1 <= 0;
-    key_2 <= 0;
-    key_3 <= 0;
-    key_4 <= 0;
-    key_5 <= 0;
-    mouse_dx <= 0;
-    mouse_dy <= 0;
-    mouse_btn <= 0;
+  if (reset || release_keyboard) begin
+    {key_modifiers, key_0, key_1, key_2, key_3, key_4, key_5} <= 56'b0;
+    keyboard_active <= 1'b0;
+  end
+  if (reset || release_mouse) begin
+    {mouse_btn, mouse_dx, mouse_dy} <= 19'b0;
+    mouse_active <= 1'b0;
+  end
+  if (reset) begin
     typ <= 2'b00;
+    full_report <= 1'b0;
   end
 
   for(i=0;i<PORTS;++i) begin

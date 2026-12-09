@@ -33,7 +33,7 @@
 // xx00 0001 - LDI      - load the next byte into the W register
 // xxxx 0010 - START    - begin a read transaction
 // xxxx 0011 - OUT4     - write 2 pairs of 4 bits to the p & m lines (allows writing single-ended values) 
-// xxxx 0100 - OUT0     - currently redundant
+// xxxx 0100 - unused
 // xxxx 0101 - HIZ      - disable drivers
 // xxxx 0110 - OUTB     - write 8 bits of differential data
 // xxxx 0111 - RET      - jump to contents of the top link register, pulling contents of 2nd link register
@@ -48,7 +48,7 @@
 //    5 : Z      -  W regsiter is zero
 //    6 : Full speed
 //    7 : JMP    -  always branch
-// xxxx 1010 - OUTR     - currently redundant
+// xxxx 1010 - OUTR     - send a byte selected by the next instruction byte
 // xxxx 1011 - DEC      - reduce W register by 1
 // xxxx 1100 - SAVE     - Save an incoming data word to register n
 // xxxx 1110 - WAIT     - Wait for the next frame interval
@@ -116,6 +116,46 @@ wire       timing_0, timing_1, timing_rx;
 
 reg  [7:0] insth;  // current instruction
 reg  [7:0] wk [PORTS-1:0];  // W register
+// Microcode loads W before the packet and leaves it stable through transmission.
+wire [7:0] tx_value = wk[port];
+wire [10:0] poll_token = {tx_value[3:0], 7'd1};
+
+// SET_PROTOCOL(boot) has only one variable byte, wIndex[7:0].
+// The CRC16 for interface 0 is e0c6. Each mask is the CRC change
+// caused by flipping one bit of the interface number.
+wire [15:0] protocol_crc =
+    16'he0c6 ^ ({16{tx_value[0]}} & 16'hfc01)
+             ^ ({16{tx_value[1]}} & 16'hb801)
+             ^ ({16{tx_value[2]}} & 16'h3001)
+             ^ ({16{tx_value[3]}} & 16'h6002)
+             ^ ({16{tx_value[4]}} & 16'hc004)
+             ^ ({16{tx_value[5]}} & 16'hc00b)
+             ^ ({16{tx_value[6]}} & 16'hc015)
+             ^ ({16{tx_value[7]}} & 16'hc029);
+
+// Interrupt polls always use USB address 1.
+function automatic [4:0] token_crc5(input [3:0] endpoint);
+  case (endpoint)
+    4'h0: token_crc5 = 5'h1d;
+    4'h1: token_crc5 = 5'h0b;
+    4'h2: token_crc5 = 5'h18;
+    4'h3: token_crc5 = 5'h0e;
+    4'h4: token_crc5 = 5'h17;
+    4'h5: token_crc5 = 5'h01;
+    4'h6: token_crc5 = 5'h12;
+    4'h7: token_crc5 = 5'h04;
+    4'h8: token_crc5 = 5'h09;
+    4'h9: token_crc5 = 5'h1f;
+    4'ha: token_crc5 = 5'h0c;
+    4'hb: token_crc5 = 5'h1a;
+    4'hc: token_crc5 = 5'h03;
+    4'hd: token_crc5 = 5'h15;
+    4'he: token_crc5 = 5'h06;
+    4'hf: token_crc5 = 5'h10;
+    default: token_crc5 = 0;
+  endcase
+endfunction
+
 reg  [7:0] sb;  // out value
 reg  [2:0] sadr;  // out4 / outb write ptr
 reg  [7:0] data;  // received data
@@ -188,6 +228,7 @@ end
 
 assign di   = (dsum < 0) ^ polarity;
 assign dbit = sb[7 - sadr[2:0]];
+wire tx_stuff = ug[port] && nrztxct == 6;
 
 // state machine
 localparam S_OPCODE = 0;
@@ -287,7 +328,7 @@ always @(*) begin
           7: begin pc_override = 1; pc_next = wpc[0]; end  // op=RET
           8: state_next = S_B0;  // op=CALL
           9: state_next = S_BX;  // op=BX
-//          10: state_next = S_LOAD0;  // op=OUTR
+          10: state_next = S_TX0;  // op=OUTR
           11: ;  // op=DEC
           12: state_next = S_SAVE0;  // op=SAVE
           13: begin
@@ -355,7 +396,7 @@ always @(*) begin
         pc_step = 4'd0;
       end
       S_TX2: begin
-        if (sadr == 0 && timing_0)
+        if (sadr == 0 && timing_0 && !tx_stuff)
           state_next = S_OPCODE;
         else
           pc_step = 4'd0;
@@ -370,13 +411,7 @@ always @(*) begin
         state_next = S_LOAD2;
         pc_step = 4'd0;
       end
-      S_LOAD2: begin
-//        if (insth == 10) begin  // op=OUTR
-//          state_next = S_TX2;
-//          pc_step = 4'd0;
-//        end else
-          state_next = S_OPCODE;
-      end
+      S_LOAD2: state_next = S_OPCODE;
       default: state_next = S_OPCODE;
     endcase
   end
@@ -490,9 +525,7 @@ always @(posedge clk) begin
               default: ;
             endcase
           end
-//          10: begin
-//            sadr <= 7;
-//          end  // op=OUTR
+          10: sadr <= 7;  // op=OUTR
           11: begin
             if (wk[port] > 0)
               wk[port] <= wk[port] - 1;
@@ -559,7 +592,18 @@ always @(posedge clk) begin
         end
       end
       S_TX0: begin
-        sb <= {inst_high,inst};
+        if (insth[3:0] == 10) begin
+          case (inst[2:0])
+            0: sb <= tx_value;
+            1: sb <= poll_token[7:0];
+            2: sb <= {token_crc5(tx_value[3:0]), poll_token[10:8]};
+            3: sb <= protocol_crc[7:0];
+            4: sb <= protocol_crc[15:8];
+            default: sb <= 8'b0;
+          endcase
+        end else begin
+          sb <= {inst_high, inst};
+        end
       end
       S_TX2: begin
         delay <= 1;
@@ -612,26 +656,24 @@ always @(posedge clk) begin
     // Transmission
     if (transmission) begin
       ug[port] <= 1;
-      if (!ug[port])  // clear nrztxct when packet is initiated
+      // A stuffed bit is sent before the pending bit or the EOP.
+      if (tx_stuff) begin
+        up[port] <= ~up[port];
+        um[port] <= up[port];
         nrztxct <= 0;
-      else if (dbit)
-        nrztxct <= nrztxct + 1;
-      else
-        nrztxct <= 0;
-      if (insth[3:0] == 6) begin // || insth[3:0] == 10) begin  // op=OUTB, op=OUTR
-        if (nrztxct != 6) begin
-          up[port] <= dbit ?  up[port] : ~up[port];
-          um[port] <= dbit ? ~up[port] :  up[port];
-        end else begin
-          up[port] <= ~up[port];
-          um[port] <= up[port];
+      end else if (insth[3:0] == 6 || insth[3:0] == 10) begin
+        up[port] <= dbit ? up[port] : ~up[port];
+        um[port] <= dbit ? ~up[port] : up[port];
+        if (!ug[port] || !dbit)
           nrztxct <= 0;
-        end
+        else
+          nrztxct <= nrztxct + 1;
       end else begin  // op=OUT4
         up[port] <= sb[{sadr[2] | ~polarity, sadr[1:0]}];
         um[port] <= sb[{sadr[2] |  polarity, sadr[1:0]}];
+        nrztxct <= 0;
       end
-      if (nrztxct != 6 && sadr > 0)
+      if (!tx_stuff && sadr > 0)
         sadr <= sadr - 1;
     end
   end

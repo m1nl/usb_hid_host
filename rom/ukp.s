@@ -63,7 +63,7 @@ doresetwithkeepalive:
 	wait
 	call frame
 	dec
-	bnz .resetactiveloop:
+	bnz .resetloop2
 	ret
 	
 waitwithkeepalive:
@@ -248,14 +248,33 @@ read_get_hid_report:
 get_hid_report_ready:
 
 
-; SET_PROTOCOL (1, 0)
+; SET_PROTOCOL(boot), interface 0.
     call setup_frame10
+    ldi 0
     call set_protocol
 
 ; IN(1,0), ACK()
     ldi 64
     call control_in10
 
+; Try the conventional mouse interface after initializing a boot keyboard.
+; A failed probe leaves endpoint 1 active as a keyboard.
+    bstall init_finished
+    load 5
+    sub 1
+    bnz init_finished
+    call legacy_composite  ; keep the TMK report mask and Pi-top media polling
+    bz init_finished
+    call setup_frame10
+    ldi 1
+    call set_protocol
+    bnak init_finished
+    bstall init_finished
+    ldi 3
+    call boot_mouse_status
+    bnak init_finished
+    bstall init_finished
+    settype 4             ; boot combo, idle between poll pairs
     bjmp init_finished
 
 xinput_init:
@@ -294,13 +313,46 @@ connected:
     call sof
     dec
     bnz cstart2
+    load 5
+    sub 4
+    bz poll_boot_combo
     start                 ; mark start of read transaction
     call in1x
-    ldi 128               ; receive up to 16 bytes of HID report
+    ldi 128
     call rcvdt2
     bnak cstart
+    bstall cstart
     call sendack
     bjmp cstart
+
+; Use the ordinary type while each report is decoded. Type 4 remembers
+; that both endpoints are enabled while the shared sequencer is elsewhere.
+poll_boot_combo:
+    settype 1
+    start
+    ldi 1
+    call in1x_selected
+    call read_interrupt
+    settype 2
+    start
+    ldi 2
+    call in1x_selected
+    call read_interrupt
+    settype 4
+    bjmp cstart
+
+read_interrupt:
+    ldi 128               ; receive up to 16 bytes of HID report
+    in
+interrupt_eop:
+    hiz
+    be interrupt_eop
+    hiz
+    bnak interrupt_done
+    bstall interrupt_done
+    bjmp sendack
+interrupt_done:
+    ret
 
 ; ---- disconnect and jump start
 connerr:
@@ -428,12 +480,12 @@ set_protocol:
     outb 0x0b             ; bRequest=b (Set_Protocol)
     outb 0x00             ; wValue=0
     outb 0x00
-    outb 0x00             ; wIndex=0
+    outr w                ; wIndex low byte
     outb 0x00
     outb 0x00             ; wLength=0
     outb 0x00
-    outb 0xc6             ; CRC16
-    outb 0xe0
+    outr protocol_crc_lo
+    outr protocol_crc_hi
     out4 0x03             ; EOP
     hiz
     bjmp rcvdt
@@ -598,13 +650,8 @@ in1x:
 	bnz in1x_not8bitdo
 	
 in1x_addr1_endp4:
-    outb 0x80             ; SYNC
-    outb 0x69             ; PID=IN
-    outb 0x01             ; ADDR:ENDP  1 : 4
-    outb 0xba             ; + CRC5
-    out4 0x03             ; EOP
-    hiz
-    ret
+    ldi 4
+    bjmp in1x_selected
 
 in1x_not301c:
 	sub 1
@@ -622,7 +669,7 @@ in1x_not8bitdo:
 	sub 5  ; type: keyboard | arduino
 
 	bz in1x_addr1_endp4    ; Arduino keyboards and 8bitdo Ultimate 2C both use endpoint 4.
-	
+
 	; Check for TMK ADB keyboard / mouse converter vid: 0xfeed pid: 0x0adb
 	load 1
 	sub 0xfe
@@ -672,32 +719,23 @@ in1x_not8bitdo:
 	; Otherwise, currently presenting as keyboard, do consumer control device (mute/vol keys) and fetch from endpoint 3.
 	settype 0 ; We don't know how to parse this but keyboard locks up if we don't fetch them - so ignore. 
 .in13:
-    outb 0x80             ; SYNC
-    outb 0x69             ; PID=IN
-    outb 0x81             ; ADDR:ENDP  1 : 3
-    outb 0x71             ; + CRC5
-    out4 0x03             ; EOP
-	hiz
-	ret
+    ldi 3
+    bjmp in1x_selected
 
 .in12:
-    outb 0x80             ; SYNC
-    outb 0x69             ; PID=IN
-    outb 0x01             ; ADDR:ENDP  1 : 2
-    outb 0xc1             ; + CRC5
-    out4 0x03             ; EOP
-    hiz
-    ret
+    ldi 2
+    bjmp in1x_selected
 
 .in11:
+    ldi 1
+in1x_selected:
     outb 0x80             ; SYNC
     outb 0x69             ; PID=IN
-    outb 0x81             ; ADDR:ENDP 1 : 1
-    outb 0x58             ; + CRC5
+    outr token_lo
+    outr token_hi
     out4 0x03             ; EOP
     hiz
     ret
-
 
 sendack:
     outb 0x80
@@ -745,6 +783,20 @@ control_in10:
 control_in10_ready:
     ret
 
+; Optional mouse status stage. NAK leaves W unchanged, so count attempts in W.
+boot_mouse_status:
+    call frame
+    call in10
+    call rcvdt2
+    bnak boot_mouse_retry
+    bstall control_in10_ready
+    call sendack
+    ret
+boot_mouse_retry:
+    dec
+    bnz boot_mouse_status
+    ret
+
 read_control00:
     call frame
     call in00
@@ -783,6 +835,11 @@ getpollinterval:
 ;    {2'bzz, 1'b0, 1'bz, 16'hzzzz, 16'hzzzz}: begin
 
 	bnf	polllowspeed
+
+    ; Poll the boot combo's two endpoints every two frames.
+    load 5
+    sub 4
+    bz .polltwoframes
 	
 ;    {2'b01, 1'b1, 1'b0, 16'hzzzz, 16'hzzzz}: begin
 ;      polling_interval <= 4'd1;   // 1ms for full-speed keyboard
@@ -797,6 +854,7 @@ getpollinterval:
 ;      polling_interval <= 4'd2;   // 2ms for full-speed mouse
 	sub 1
 	bnz .pollnotmouse
+.polltwoframes:
 	ldi 2 
 	ret
 .pollnotmouse:
@@ -834,5 +892,33 @@ polllowspeed:
 ;      polling_interval <= 4'd10;  // 10ms for low-speed devices
 	ldi 0x10
 	ret
+
+; Return W=0 for devices whose existing poll path needs device-specific quirks.
+legacy_composite:
+    load 1
+    sub 0xfe
+    bz legacy_tmk
+    sub 0x1e
+    bnz .legacy_checked
+    load 0
+    sub 0x40
+    bnz .legacy_checked
+    load 2
+    sub 0xd4
+    bnz .legacy_checked
+    load 3
+    sub 0x04
+    ret
+legacy_tmk:
+    load 0
+    sub 0xed
+    bnz .legacy_checked
+    load 2
+    sub 0xdb
+    bnz .legacy_checked
+    load 3
+    sub 0x0a
+.legacy_checked:
+    ret
 
 prgend:
