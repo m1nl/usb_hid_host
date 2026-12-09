@@ -1,6 +1,8 @@
 `default_nettype none
 `timescale 1ns / 1ps
-module usb_hid_host_rom(
+module usb_hid_host_rom #(
+  parameter MEMORY_FILE = "usb_hid_host_rom.mem"
+) (
   input  wire       clk,
 
   input  wire [10:0] addr,
@@ -11,7 +13,7 @@ module usb_hid_host_rom(
 reg [7:0] mem [0:2047];
 
 initial
-  $readmemh("usb_hid_host_rom.mem", mem);
+  $readmemh(MEMORY_FILE, mem);
 
 always @(posedge clk)
   if (en)

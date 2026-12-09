@@ -27,13 +27,16 @@ module usb_hid_host #(
   parameter KEYBOARD_SUPPORT = 1,
   parameter MOUSE_SUPPORT = 1,
   parameter GAME_SUPPORT = 1,
-  parameter XINPUT_SWAP_AB_XY = 0  // swap A/B and X/Y for all XInput devices
+  parameter XINPUT_SWAP_AB_XY = 0,  // swap A/B and X/Y for all XInput devices
+  parameter MEMORY_FILE = "usb_hid_host_rom.mem"
 ) (
   input wire clk,    // 60MHz clock when FULL_SPEED=1, otherwise 12MHz
   input wire reset,  // reset
 
-  input  wire [PORTS-1:0] usb_dm_i, usb_dp_i,  // USB D- and D+
-  output wire [PORTS-1:0] usb_dm_o, usb_dp_o,  // USB D- and D+
+  input  wire [PORTS-1:0] usb_dm_i,  // USB D-
+  input  wire [PORTS-1:0] usb_dp_i,  // USB D+
+  output wire [PORTS-1:0] usb_dm_o,  // USB D-
+  output wire [PORTS-1:0] usb_dp_o,  // USB D+
   output wire [PORTS-1:0] usb_oe,              // USB OE
 
   // key_*, mouse_*, game_* valid depending on typ
@@ -43,7 +46,12 @@ module usb_hid_host #(
 
   // keyboard
   output reg [7:0] key_modifiers,
-  output reg [7:0] key_0, key_1, key_2, key_3, key_4, key_5,
+  output reg [7:0] key_0,
+  output reg [7:0] key_1,
+  output reg [7:0] key_2,
+  output reg [7:0] key_3,
+  output reg [7:0] key_4,
+  output reg [7:0] key_5,
 
   // mouse
   output reg [2:0] mouse_btn,        // middle, right, left
@@ -51,12 +59,23 @@ module usb_hid_host #(
   output reg signed [7:0] mouse_dy,  // signed 8-bit, valid during full_report pulse
 
   // gamepad
-  output reg [PORTS-1:0] game_l, game_r, game_u, game_d,                      // left right up down
-  output reg [PORTS-1:0] game_a, game_b, game_x, game_y, game_sel, game_sta,  // buttons
-  output reg [PORTS*4-1:0] game_extra,                                          // extra buttons
+  output reg [PORTS-1:0] game_l,
+  output reg [PORTS-1:0] game_r,
+  output reg [PORTS-1:0] game_u,
+  output reg [PORTS-1:0] game_d,
+  output reg [PORTS-1:0] game_a,
+  output reg [PORTS-1:0] game_b,
+  output reg [PORTS-1:0] game_x,
+  output reg [PORTS-1:0] game_y,
+  output reg [PORTS-1:0] game_sel,
+  output reg [PORTS-1:0] game_sta,
+  output reg [PORTS*4-1:0] game_extra,  // extra buttons
 
   // debug
-  output wire [63:0] dbg_hid_report  // last HID report
+  output wire [63:0] dbg_hid_report,  // last HID report
+
+  output reg [$clog2(PORTS-1):0] report_port,  // physical port, valid with full_report
+  output wire [PORTS-1:0] port_connected      // enumerated ports without connection errors
 );
 
 reg jtag_reset=0;
@@ -85,7 +104,9 @@ wire [10:0] rom_addr;
 wire [7:0] rom_dout;
 wire       rom_en;
 
-usb_hid_host_rom rom (
+usb_hid_host_rom #(
+  .MEMORY_FILE(MEMORY_FILE)
+) rom (
   .clk(clk),
   .addr(rom_addr),
   .dout(rom_dout),
@@ -202,6 +223,7 @@ reg [$clog2(PORTS-1):0] mouse_port;
 reg keyboard_active;
 reg mouse_active;
 wire [PORTS-1:0] port_down = ~connected | connerr;
+assign port_connected = ~port_down;
 wire report_ready = full_report_i && (!port_down[port] || hidtype == 2'b11);
 // Leave an idle cycle between the two releases from a composite device.
 wire release_slot = !report_ready && !full_report;
@@ -254,9 +276,11 @@ always @(posedge clk) begin
     end
 
     typ <= hidtype;
+    report_port <= port;
     full_report <= 1'b1;
   end else if (release_keyboard || release_mouse) begin
     typ <= release_keyboard ? 2'b01 : 2'b10;
+    report_port <= release_keyboard ? keyboard_port : mouse_port;
     full_report <= 1'b1;
   end
 
@@ -270,11 +294,12 @@ always @(posedge clk) begin
   end
   if (reset) begin
     typ <= 2'b00;
+    report_port <= 0;
     full_report <= 1'b0;
   end
 
   for(i=0;i<PORTS;++i) begin
-    if(reset || !connected[i]) begin
+    if(reset || port_down[i]) begin
       game_u[i] <= 0;
       game_d[i] <= 0;
       game_l[i] <= 0;
@@ -285,7 +310,7 @@ always @(posedge clk) begin
       game_y[i] <= 0;
       game_sta[i] <= 0;
       game_sel[i] <= 0;
-      game_extra[i] <= 0;
+      game_extra[4*i +: 4] <= 4'b0;
     end
   end
 end
