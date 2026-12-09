@@ -27,8 +27,7 @@ module usb_hid_host #(
   parameter KEYBOARD_SUPPORT = 1,
   parameter MOUSE_SUPPORT = 1,
   parameter GAME_SUPPORT = 1,
-  parameter XINPUT_SWAP_AB_XY = 0,  // swap A/B and X/Y for all XInput devices
-  parameter FORCE_ARDUINO_KEYBOARD = 0  // assume CDC + Keyboard for Arduino/SparkFun VIDs
+  parameter XINPUT_SWAP_AB_XY = 0  // swap A/B and X/Y for all XInput devices
 ) (
   input wire clk,    // 60MHz clock when FULL_SPEED=1, otherwise 12MHz
   input wire reset,  // reset
@@ -79,7 +78,6 @@ wire full_report_i;
 integer ldm_j;
 
 wire [PORTS*3-1:0] typ_next;
-wire [PORTS-1:0] portsel;
 wire [$clog2(PORTS-1):0] port;
 
 // rom
@@ -122,7 +120,6 @@ ukp #(
   .rom_dout(rom_dout),
   .rom_en(rom_en),
   .typ(typ_next),
-  .portsel(portsel),
   .port(port)
 );
 
@@ -150,8 +147,7 @@ hid #(
   .KEYBOARD_SUPPORT(KEYBOARD_SUPPORT),
   .MOUSE_SUPPORT(MOUSE_SUPPORT),
   .GAME_SUPPORT(GAME_SUPPORT),
-  .XINPUT_SWAP_AB_XY(XINPUT_SWAP_AB_XY),
-  .FORCE_ARDUINO_KEYBOARD(FORCE_ARDUINO_KEYBOARD)
+  .XINPUT_SWAP_AB_XY(XINPUT_SWAP_AB_XY)
 ) hid1 (
   .clk(clk),
   .reset(reset),
@@ -184,7 +180,6 @@ hid #(
 
   .full_speed(full_speed),
   
-  .portsel(portsel),
   .port(port),
   .typ_next(typ_next),
   .ukprdy(ukprdy),

@@ -26,16 +26,16 @@ module hid #(
   parameter KEYBOARD_SUPPORT = 1,
   parameter MOUSE_SUPPORT = 1,
   parameter GAME_SUPPORT = 1,
-  parameter XINPUT_SWAP_AB_XY = 0,  // swap A/B and X/Y for all XInput devices
-  parameter FORCE_ARDUINO_KEYBOARD = 0  // assume CDC + Keyboard for Arduino/SparkFun VIDs
+  parameter XINPUT_SWAP_AB_XY = 0  // swap A/B and X/Y for all XInput devices
 ) (
   input wire clk,    // 60MHz clock when FULL_SPEED=1, otherwise 12MHz
   input wire reset,  // reset
 
   // key_*, mouse_*, game_* valid depending on typ
-  output reg  [1:0] typ,    // device type. 0: no device, 1: keyboard, 2: mouse, 3: gamepad
-  output reg  full_report,  // pulse after full report received from device
-  input wire [PORTS-1:0] connerr,      // connection or protocol error
+  output reg [1:0] typ,    // device type. 0: no device, 1: keyboard, 2: mouse, 3: gamepad
+  output reg full_report,  // pulse after full report received from device
+
+  input wire [PORTS-1:0] connerr,  // connection or protocol error
 
   // keyboard
   output reg [7:0] key_modifiers,
@@ -53,13 +53,12 @@ module hid #(
 
   // debug
   output wire [63:0] dbg_hid_report,  // last HID report
-//  output wire [63:0] dbg_hid_regs,    // internal regs
 
   input wire [PORTS-1:0] full_speed,
-  
+
   input wire [$clog2(PORTS-1):0] port,
-  input wire [PORTS-1:0] portsel,
-  input wire [PORTS*3-1:0] typ_next,
+  input wire [PORTS*3-1:0]       typ_next,
+
   input wire       ukprdy,
   input wire       ukpstb,
   input wire       ukpstart,
@@ -69,7 +68,8 @@ module hid #(
   input wire       save,
   input wire       load,
   output reg [7:0] load_data,
-  input wire [PORTS-1:0] connected 
+
+  input wire [PORTS-1:0] connected
 );
 
 reg  [3:0] polling_interval;   // polling interval in ms
@@ -82,6 +82,8 @@ reg [2:0] dat_idx;
 reg [1:0] crc_tail;
 reg       ukprdy_r;
 reg [PORTS-1:0] connected_r;
+
+reg report_valid;
 
 reg [15:0] vidreg [PORTS-1:0];// = {regs[1], regs[0]};
 reg [15:0] pidreg [PORTS-1:0];// = {regs[3], regs[2]};
@@ -98,6 +100,7 @@ wire [2:0] nexttype = typ_next[port*3+2:port*3];
 `else
 wire [2:0] nexttype = port[0] ? typ_next[5:3] : typ_next[2:0];
 `endif
+
 wire arduino_keyboard = nexttype[2] & ~nexttype[1]; // Not mouse or gamepad
 wire x_input = &nexttype;
 
@@ -123,7 +126,7 @@ always @(posedge clk) begin
         4'd4 : tmp <= seldat;
         default : ;
       endcase
-    end 
+    end
   end
 end
 
@@ -142,25 +145,25 @@ always @(posedge clk) begin
   endcase
 end
 
-
-// FIXME - use one set of dat registers for all ports.
 integer j;
 
 // handle ukp data from packets
 always @(posedge clk) begin
   if (reset || connerr[port]) begin
-    ukprdy_r    <= 0;
-    connected_r <= 0;
-    typ         <= 0;
-    rcvct       <= 0;
-    dat_idx     <= 0;
-    crc_tail    <= 0;
+    ukprdy_r     <= 0;
+    connected_r  <= 0;
+    typ          <= 0;
+    rcvct        <= 0;
+    report_valid <= 0;
+    dat_idx      <= 0;
+    crc_tail     <= 0;
 
   end else if (ukpstart) begin
-    rcvct       <= 0;  // mark start of read transaction
-    dat_idx     <= 0;
-    crc_tail    <= 0;
-    full_report <= 1'b0;
+    rcvct        <= 0;  // mark start of read transaction
+    report_valid <= 1'b0;
+    dat_idx      <= 0;
+    crc_tail     <= 0;
+    full_report  <= 1'b0;
 
   end else if (ukprdy) begin
     ukprdy_r    <= ukprdy;
@@ -168,6 +171,13 @@ always @(posedge clk) begin
 
     if (ukpstb) begin
       rcvct <= rcvct + 1;
+
+      // Zero-based strobe indices, including two trailing CRC bytes.
+      case (nexttype)
+        3'd1: if (rcvct == 4'd9) report_valid <= 1'b1;  // 8-byte boot keyboard
+        3'd2: if (rcvct == 4'd4) report_valid <= 1'b1;  // 3-byte boot mouse
+        default: report_valid <= 1'b1;  // assume any length is valid for other
+      endcase
 
       if (crc_tail != 0)
         crc_tail <= crc_tail - 1;
@@ -191,7 +201,7 @@ always @(posedge clk) begin
       // adjust dat index and cut-off CRC bytes
       dat_idx <= dat_idx - crc_tail;
 
-      if (connected[port]) begin  // change typ after a first valid report
+      if (connected[port] && report_valid) begin
         typ         <= nexttype[1:0];
         full_report <= 1'b1;
       end

@@ -44,6 +44,7 @@ instructions = {
     "dec": 0x0b,
     "save": 0x0c,
     "in": 0x0d,
+    "in_status": 0x1d,
     "wait": 0x0e,
     "load": 0x0f,
     "be": 0x09,

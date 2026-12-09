@@ -51,6 +51,7 @@
 // xxxx 1010 - OUTR     - send a byte selected by the next instruction byte
 // xxxx 1011 - DEC      - reduce W register by 1
 // xxxx 1100 - SAVE     - Save an incoming data word to register n
+// 0001 1101 - IN_STATUS - receive an empty DATA packet for control status
 // xxxx 1110 - WAIT     - Wait for the next frame interval
 // xxxx 1111 - LOAD     - Load the contents of register n
 
@@ -94,7 +95,6 @@ module ukp #(
   output reg  [PORTS-1:0] full_speed,
   output wire [PORTS-1:0] connerr,
   output wire busy,
-  output reg [PORTS-1:0] portsel,
   output reg [$clog2(PORTS-1):0] port
 );
 
@@ -229,6 +229,7 @@ end
 assign di   = (dsum < 0) ^ polarity;
 assign dbit = sb[7 - sadr[2:0]];
 wire tx_stuff = ug[port] && nrztxct == 6;
+wire status_rx = insth == 8'h1d;
 
 // state machine
 localparam S_OPCODE = 0;
@@ -436,7 +437,6 @@ always @(posedge clk) begin
     ukprdy <= 1'b0;
     ukpstart <= 1'b0;
     port <= 0;
-    portsel <= {{PORTS-1{1'b0}},1'b1};
   end else begin
     // ensure strobe
     save <= 1'b0;
@@ -487,8 +487,6 @@ always @(posedge clk) begin
             case (inst_high[1:0])
               2'b00: ;      // NOP
               2'b01: begin  // NEXTPORT
-                if(PORTS>1)
-                  portsel <= {portsel[PORTS-2:0],portsel[PORTS-1]};
                 if(port == PORTS-1)
                   port <= 0;
                 else
@@ -636,6 +634,9 @@ always @(posedge clk) begin
         nak   <= data[3:0] == 4'b1010;
         stall <= data[3:0] == 4'b1110;
       end
+      // An empty DATA packet contains SYNC, PID and the two CRC bytes.
+      if (status_rx && eop && (!ukprdy || bitaddr != 32))
+        stall <= 1'b1;
       if (nrzrxct != 6 && !(&bitaddr)) begin  // ensure bitaddr won't overflow
         data[6:0] <= data[7:1];
         data[7]   <= dis == di;  // testing bit equality

@@ -154,9 +154,7 @@ enumerate:
 	bjmp .continue
 	
 .typearduino:
-;  arduino_keyboard <= FORCE_ARDUINO_KEYBOARD && KEYBOARD_SUPPORT &&
-;                      (vid == 16'h2341 || vid == 16'h1b4f) &&
-;                      {regs[4], regs[5], regs[6]} == 24'h020000;
+; Detect the standard CDC + Keyboard layout for Arduino and SparkFun VIDs.
 	load 4
 	save 4 0
 	bnz .continue
@@ -546,6 +544,15 @@ rcvdt_eop:
     hiz                   ; ensure delay before next transaction
     ret
 
+; Receive an empty DATA packet with the same EOP handling as rcvdt2.
+rcv_status:
+    in_status
+status_eop:
+    hiz
+    be status_eop
+    hiz
+    ret
+
 setup00:
     outb 0x80             ; SYNC
     outb 0x2d             ; PID
@@ -787,7 +794,7 @@ control_in10_ready:
 boot_mouse_status:
     call frame
     call in10
-    call rcvdt2
+    call rcv_status
     bnak boot_mouse_retry
     bstall control_in10_ready
     call sendack
