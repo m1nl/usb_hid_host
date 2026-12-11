@@ -4,20 +4,15 @@ SET_PROTOCOL CRC16, reset recovery timing, fixed boot-combo polling, and keyboar
 fallback when mouse setup fails. It also checks keyboard and mouse releases on
 disconnect.
 
-1. Create python venv
+Run the cocotb synthetic keyboard test with Verilator from the repository root:
 
-`# python -m venv venv`
+```sh
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install -r tb/requirements.txt
+make -C tb
+```
 
-2. Activate venv
-
-`# source venv/bin/activate`
-
-3. Install dependencies
-
-`# pip install -r requirements.txt`
-
-4. Run `make`
-
-`# make`
-
-5. Open `dump.gtkw` file with `gtkwave`
+The test enumerates a full-speed boot keyboard on port 0 and checks the first
+input report for keyboard type (`typ == 1`), Left Shift, and A. Open `tb/dump.vcd`
+in GTKWave to inspect the bus and decoded outputs.

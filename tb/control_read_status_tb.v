@@ -6,27 +6,32 @@ module test;
   parameter FULL_SPEED = 1;
   parameter ENTRY = 0, ERROR = 0, RETURN = 0, DEVICE_ADDRESS = 0;
   localparam BIT_CYCLES = FULL_SPEED ? 5 : 8;
+  localparam S_OPCODE = 0, S_RX0 = 7, S_RX1 = 8, S_TX2 = 10;
 
   reg clk = 0, reset = 1, dp = 1, dm = 0;
-  always #8.333 clk = ~clk;
+  always #(FULL_SPEED ? 8.333 : 41.667) clk = ~clk;
 
-  wire [9:0] addr;
-  wire [3:0] inst;
+  wire [10:0] addr;
+  wire [7:0] inst;
   wire en;
 
-  ukp #(.FULL_SPEED(FULL_SPEED)) dut (
-    .clk(clk), .reset(reset), .cs(1'b1),
-    .usb_dp_i(dp), .usb_dm_i(dm), .load_data(8'b0),
+  ukp #(.PORTS(2), .FULL_SPEED(FULL_SPEED)) dut (
+    .clk(clk), .reset(reset),
+    .usb_dp_i({1'b0, dp}), .usb_dm_i({1'b0, dm}), .load_data(8'b0),
     .rom_addr(addr), .rom_dout(inst), .rom_en(en)
   );
   usb_hid_host_rom rom (
     .clk(clk), .addr(addr), .dout(inst), .en(en)
   );
 
-  localparam S_OPCODE = 0, S_RX0 = 10, S_RX1 = 11, S_TX2 = 14;
   integer prevstate = S_OPCODE, packet = 0, nbytes = 0;
   integer responses = 0, mode;
   reg [31:0] bytes;
+  integer frame_cycles = 0;
+  wire frame_tick = frame_cycles == 99;
+
+  always @(negedge clk)
+    frame_cycles <= reset || frame_tick ? 0 : frame_cycles + 1;
 
   task tick;
     begin
@@ -107,9 +112,7 @@ module test;
 
   initial begin
     // Accelerate WAIT only; production receive timeout remains enabled.
-    force dut.interval_frame = 1;
-    // Avoid watchdog expiration with the artificially accelerated frame clock.
-    force dut.conct = 0;
+    force dut.interval_frame = frame_tick;
 
     // 0: ACK, 1: NAK then ACK, 2: STALL, 3: no response.
     for (mode = 0; mode < 4; mode = mode + 1) begin

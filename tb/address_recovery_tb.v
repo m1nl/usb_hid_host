@@ -5,17 +5,19 @@
 module test;
   parameter FULL_SPEED = 1;
   parameter ENTRY = 0;
-  localparam FRAME_CYCLES = FULL_SPEED ? 60000 : 12000;
+  localparam PORTS = 2;
+  localparam FRAME_CYCLES = (FULL_SPEED ? 60000 : 12000) / PORTS;
+  localparam S_OPCODE = 0, S_TX2 = 10;
 
   reg clk = 0, reset = 1;
   always #(FULL_SPEED ? 8.333333 : 41.666667) clk = ~clk;
-  wire [9:0] addr;
-  wire [3:0] inst;
+  wire [10:0] addr;
+  wire [7:0] inst;
   wire en;
 
-  ukp #(.FULL_SPEED(FULL_SPEED)) dut (
-    .clk(clk), .reset(reset), .cs(1'b1),
-    .usb_dp_i(FULL_SPEED != 0), .usb_dm_i(FULL_SPEED == 0),
+  ukp #(.PORTS(PORTS), .FULL_SPEED(FULL_SPEED)) dut (
+    .clk(clk), .reset(reset),
+    .usb_dp_i({1'b0, FULL_SPEED != 0}), .usb_dm_i({1'b0, FULL_SPEED == 0}),
     .load_data(8'b0), .rom_addr(addr), .rom_dout(inst), .rom_en(en)
   );
   usb_hid_host_rom rom (
@@ -34,7 +36,7 @@ module test;
       // Entry follows completion of the status ACK. No accelerated timing.
       reset = 0;
       dut.pc = ENTRY;
-      dut.state = 0;
+      dut.state = S_OPCODE;
       dut.interval = phase == 0 ? 1 :
                      phase == 1 ? FRAME_CYCLES / 2 : FRAME_CYCLES - 20;
       rom.dout = rom.mem[ENTRY];
@@ -47,7 +49,7 @@ module test;
       begin : recovery
         forever begin
           @(negedge clk);
-          if (dut.state == 14 && prevstate != 14) begin  // S_TX2
+          if (dut.state == S_TX2 && prevstate != S_TX2) begin
             if (dut.insth == 6) begin  // OUTB
               bytes = (bytes << 8) | dut.sb;
               nbytes = nbytes + 1;
@@ -56,8 +58,8 @@ module test;
                 if ($realtime - started < 2000000.0)
                   $fatal(1, "SETUP too early: %0.3f ms",
                          ($realtime - started) / 1000000.0);
-                if (idle_packets != 3)
-                  $fatal(1, "Expected three SOFs/keep-alives, got %0d", idle_packets);
+                if (idle_packets != 5)
+                  $fatal(1, "Expected five SOFs/keep-alives, got %0d", idle_packets);
                 $display("PASS address recovery: speed=%0d phase=%0d delay=%0.3f ms",
                          FULL_SPEED, phase, ($realtime - started) / 1000000.0);
                 disable recovery;

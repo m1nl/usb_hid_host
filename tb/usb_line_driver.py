@@ -1,132 +1,87 @@
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, FallingEdge
 
 
 class UsbLineDriver:
-    """
-    Minimal USB D+/D- line driver for cocotb.
-    Drives raw electrical states (J/K/SE0) with NRZI encoding.
-    """
+    """Send and receive full-speed USB packets on the port 0 test lines."""
 
-    FS_BIT_TIME_NS = 83.333  # 12 Mbps
-    LS_BIT_TIME_NS = 666.667  # 1.5 Mbps
-
-    FULL_SPEED = "full"
-    LOW_SPEED = "low"
-
+    BIT_CYCLES = 5  # 60 MHz host clock, 12 Mbit/s USB
+    J = (1, 0)
+    K = (0, 1)
     SE0 = (0, 0)
-    SE1 = (1, 1)
+    SYNC = 0x80
+    SOF = 0xA5
 
-    # -----------------------------
-    # Initialization
-    # -----------------------------
-    def __init__(self, dut, clk_name="clk", dp_name="dp", dn_name="dn", speed="full"):
+    def __init__(self, dut):
         self.dut = dut
-        self.clk = getattr(dut, clk_name)
-        self.dp = getattr(dut, dp_name)
-        self.dn = getattr(dut, dn_name)
+        self.clk = dut.clk
 
-        self.speed = speed
-        self.bit_time = self.FS_BIT_TIME_NS if speed == self.FULL_SPEED else self.LS_BIT_TIME_NS
+    def drive(self, state):
+        self.dut.usb_dp_i.value, self.dut.usb_dm_i.value = state
 
-        # Idle bus starts in J state
-        self.current_state = self.j_state()
+    def sample(self):
+        return int(self.dut.usb_dp_o.value), int(self.dut.usb_dm_o.value)
 
-    # -----------------------------
-    # USB polarity helpers
-    # -----------------------------
-    def j_state(self):
-        """Return (dp, dn) for J state."""
-        if self.speed == self.FULL_SPEED:
-            return (1, 0)  # FS: D+ high
-        else:
-            return (0, 1)  # LS: D- high
+    def bit_times(self, count):
+        return ClockCycles(self.clk, count * self.BIT_CYCLES, rising=False)
 
-    def k_state(self):
-        """Return (dp, dn) for K state."""
-        if self.speed == self.FULL_SPEED:
-            return (0, 1)
-        else:
-            return (1, 0)
+    async def send_packet(self, packet):
+        """Drive SYNC, NRZI data with bit stuffing, and EOP."""
+        # Allow UKP to enter receive mode after the host releases the bus.
+        await self.bit_times(2)
+        state = self.J
+        ones = 0
+        for byte in bytes([self.SYNC]) + packet:
+            for i in range(8):
+                if ones == 6:
+                    state = self.K if state == self.J else self.J
+                    self.drive(state)
+                    await self.bit_times(1)
+                    ones = 0
+                if byte & (1 << i):
+                    ones += 1
+                else:
+                    state = self.K if state == self.J else self.J
+                    ones = 0
+                self.drive(state)
+                await self.bit_times(1)
+        if ones == 6:
+            self.drive(self.K if state == self.J else self.J)
+            await self.bit_times(1)
+        self.drive(self.SE0)
+        await self.bit_times(2)
+        self.drive(self.J)
+        await self.bit_times(1)
 
-    # -----------------------------
-    # Low level drive
-    # -----------------------------
-    async def _drive(self, state, duration_ns):
-        dp, dn = state
-        self.dp.value = dp
-        self.dn.value = dn
-        await ClockCycles(self.clk, 5)
+    async def receive_packet(self):
+        """Decode the next host packet, returning the PID through the CRC."""
+        while not (self.dut.usb_oe.value and self.sample() in (self.J, self.K)):
+            await FallingEdge(self.clk)
+        await ClockCycles(self.clk, self.BIT_CYCLES // 2, rising=False)
 
-    # -----------------------------
-    # Bus control
-    # -----------------------------
-    async def idle(self, bit_times=1):
-        """Drive idle (J) for N bit times."""
-        self.current_state = self.j_state()
-        await self._drive(self.current_state, self.bit_time * bit_times)
-
-    async def se0(self, bit_times=1):
-        """Drive SE0 for N bit times."""
-        await self._drive(self.SE0, self.bit_time * bit_times)
-
-    # -----------------------------
-    # NRZI encoding
-    # -----------------------------
-    async def send_bit(self, bit):
-        """
-        Send one NRZI bit:
-        0 -> toggle J/K
-        1 -> keep state
-        """
-        if bit == 0:
-            # toggle state
-            if self.current_state == self.j_state():
-                self.current_state = self.k_state()
+        # SYNC starts with a transition. UKP's first bit after reset can be J
+        # because its transmit state still holds SE0, so use relative polarity.
+        previous = self.K if self.sample() == self.J else self.J
+        packet = bytearray()
+        byte = count = ones = 0
+        while (state := self.sample()) != self.SE0:
+            assert self.dut.usb_oe.value and state in (self.J, self.K)
+            bit = state == previous
+            previous = state
+            if ones == 6:
+                assert not bit, "Missing stuffed bit in host packet"
+                ones = 0
             else:
-                self.current_state = self.j_state()
+                ones = ones + 1 if bit else 0
+                byte |= bit << count
+                count += 1
+                if count == 8:
+                    packet.append(byte)
+                    byte = count = 0
+            await self.bit_times(1)
 
-        await self._drive(self.current_state, self.bit_time)
-
-    # -----------------------------
-    # Byte transmission (LSB first)
-    # -----------------------------
-    async def send_byte(self, byte):
-        for i in range(8):
-            bit = (byte >> i) & 1
-            await self.send_bit(bit)
-
-    # -----------------------------
-    # USB primitives
-    # -----------------------------
-    async def send_sync(self):
-        """
-        Send USB SYNC pattern.
-        Byte value: 00000001 (LSB first)
-        Produces KJKJKJKK waveform.
-        """
-        await self.send_byte(0x80)
-
-    async def send_eop(self):
-        """
-        End Of Packet:
-        SE0 for 2 bit times, then J for 1 bit time.
-        """
-        await self.se0(2)
-        await self.idle(1)
-
-    # -----------------------------
-    # Packet helper
-    # -----------------------------
-    async def send_packet(self, data: bytes):
-        """
-        Send a raw USB packet:
-        IDLE -> SYNC -> DATA -> EOP -> IDLE
-        """
-        await self.idle(5)
-        await self.send_sync()
-
-        for b in data:
-            await self.send_byte(b)
-
-        await self.send_eop()
-        await self.idle(5)
+        assert len(packet) >= 2 and packet[0] == self.SYNC, packet.hex(" ")
+        # The core can hold the final SOF bit for an extra bit time before SE0.
+        assert count == 0 or (len(packet) == 4 and packet[1] == self.SOF and count == 1 and byte == 1), packet.hex(" ")
+        while self.dut.usb_oe.value:
+            await FallingEdge(self.clk)
+        return bytes(packet[1:])

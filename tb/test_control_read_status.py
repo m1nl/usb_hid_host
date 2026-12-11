@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run control-read status and address recovery regressions without cocotb."""
+"""Run control-read status, address recovery, and microcode patch regressions."""
 
 from pathlib import Path
 import re
@@ -7,6 +7,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+
+ROM_SIZE = 2048
 
 
 def main():
@@ -24,9 +27,9 @@ def main():
             if (work / name).read_bytes() != (rom / name).read_bytes():
                 raise RuntimeError(f"rom/{name} needs regeneration")
         image = (work / "usb_hid_host_rom.mem").read_text().splitlines()
-        if len(image) > 1024:
-            raise RuntimeError(f"ROM overflow: {len(image)} nibbles")
-        print(f"ROM: {len(image)}/1024 nibbles", flush=True)
+        if len(image) > ROM_SIZE:
+            raise RuntimeError(f"ROM overflow: {len(image)} entries")
+        print(f"ROM: {len(image)}/{ROM_SIZE} entries", flush=True)
         labels = {
             label: int(address, 16)
             for address, label in re.findall(
@@ -37,7 +40,7 @@ def main():
         # Fill unused addresses only in the temporary simulation image, avoiding
         # readmemh warnings from the fixed-size ROM wrapper.
         with (work / "usb_hid_host_rom.mem").open("a") as output:
-            output.write("0\n" * (1024 - len(image)))
+            output.write("00\n" * (ROM_SIZE - len(image)))
         for speed in (1, 0):
             for address in (0, 1):
                 executable = work / f"status-{speed}-{address}"
@@ -47,11 +50,10 @@ def main():
                     f"-Ptest.ENTRY={labels[f'status_read{address}0']}",
                     f"-Ptest.DEVICE_ADDRESS={address}",
                     f"-Ptest.ERROR={labels['connerr']}",
-                    # Observe this PC before its opcode executes. prgend can be
-                    # 1024, which wraps to zero in the production 10-bit PC.
-                    "-Ptest.RETURN=1023",
+                    # Observe this in-range PC before its opcode executes.
+                    f"-Ptest.RETURN={ROM_SIZE - 1}",
                     "-o", str(executable),
-                    str(root / "rtl/usb_hid_host.v"),
+                    str(root / "rtl/ukp.sv"),
                     str(root / "rtl/usb_hid_host_rom.v"),
                     str(root / "tb/control_read_status_tb.v"),
                 ], check=True)
@@ -62,11 +64,20 @@ def main():
                 f"-Ptest.FULL_SPEED={speed}",
                 f"-Ptest.ENTRY={labels['address_recovery']}",
                 "-o", str(executable),
-                str(root / "rtl/usb_hid_host.v"),
+                str(root / "rtl/ukp.sv"),
                 str(root / "rtl/usb_hid_host_rom.v"),
                 str(root / "tb/address_recovery_tb.v"),
             ], check=True)
             subprocess.run(["vvp", str(executable)], cwd=work, check=True)
+
+        patch_executable = work / "dual-rom-patch"
+        subprocess.run([
+            "iverilog", "-g2012", "-s", "dual_rom_patch_tb", "-o", str(patch_executable),
+            str(root / "rtl/usb_hid_host.sv"), str(root / "rtl/ukp.sv"),
+            str(root / "rtl/hid.sv"), str(root / "rtl/usb_hid_host_dual_rom.v"),
+            str(root / "tb/dual_rom_patch_tb.sv"),
+        ], check=True)
+        subprocess.run(["vvp", str(patch_executable)], cwd=work, check=True)
 
 
 if __name__ == "__main__":

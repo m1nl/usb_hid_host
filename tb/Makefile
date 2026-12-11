@@ -2,17 +2,17 @@ TOPLEVEL_LANG = verilog
 
 SIM ?= verilator
 
-VERILOG_SOURCES += $(PWD)/../rtl/usb_hid_host.v
-VERILOG_SOURCES += $(PWD)/../rtl/ukp.v
-VERILOG_SOURCES += $(PWD)/../rtl/hid.v
-VERILOG_SOURCES += $(PWD)/../rtl/usb_hid_host_rom.v
-VERILOG_SOURCES += $(PWD)/usb_hid_host_tb_top.v
+VERILOG_SOURCES += $(CURDIR)/../rtl/usb_hid_host.sv
+VERILOG_SOURCES += $(CURDIR)/../rtl/ukp.sv
+VERILOG_SOURCES += $(CURDIR)/../rtl/hid.sv
+VERILOG_SOURCES += $(CURDIR)/../rtl/usb_hid_host_rom.v
+VERILOG_SOURCES += $(CURDIR)/usb_hid_host_tb_top.v
 
-CUSTOM_COMPILE_DEPS += $(PWD)/../rom/usb_hid_host_rom.mem
+CUSTOM_COMPILE_DEPS += $(CURDIR)/../rom/usb_hid_host_rom.mem
 
-TOPLEVEL = usb_hid_host_tb_top
+COCOTB_TOPLEVEL = usb_hid_host_tb_top
 
-MODULE = test_usb_hid_host
+COCOTB_TEST_MODULES = test_usb_hid_host
 
 EXTRA_ARGS += --trace --trace-structs
 EXTRA_ARGS += -Wno-fatal

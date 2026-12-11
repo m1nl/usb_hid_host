@@ -1,0 +1,260 @@
+"""Check transmitted USB packets and reset timing with Icarus Verilog."""
+
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT4 = 3
+HIZ = 5
+OUTB = 6
+RET = 7
+CALL = 8
+OUTR = 10
+WAIT = 14
+EOP = [OUT4, 3, HIZ]
+ROM_SIZE = 2048
+
+
+def run(args, cwd=None):
+    result = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    if result.returncode:
+        raise RuntimeError(f"{args[0]} failed:\n{result.stdout}")
+    return result.stdout
+
+
+def crc(length, polynomial, value, bit_count):
+    remainder = (1 << length) - 1
+    for bit in range(bit_count):
+        feedback = (remainder ^ (value >> bit)) & 1
+        remainder = (remainder >> 1) ^ (polynomial if feedback else 0)
+    return remainder ^ ((1 << length) - 1)
+
+
+def token(endpoint, pid=0x69):
+    field = 1 | (endpoint << 7)
+    return [0x80, pid, field & 255, (field >> 8) | (crc(5, 0x14, field, 11) << 3)]
+
+
+def set_protocol(interface):
+    payload = bytes([0x21, 0x0b, 0, 0, interface, 0, 0, 0])
+    checksum = crc(16, 0xa001, int.from_bytes(payload, "little"), 64)
+    return [0x80, 0xc3, *payload, checksum & 255, checksum >> 8]
+
+
+def write_image(work, image):
+    assert len(image) <= ROM_SIZE
+    padded = image + [0] * (ROM_SIZE - len(image))
+    (work / "usb_hid_host_rom.mem").write_text("".join(f"{byte:02x}\n" for byte in padded))
+
+
+def verify(work, image, packets, description, *arguments):
+    write_image(work, image)
+    log = run(["vvp", "./tx.vvp", f"+packets={len(packets)}", *arguments], cwd=work)
+    got = [[int(byte, 16) for byte in line.split()] for line in log.splitlines()
+           if re.fullmatch(r"(?:[0-9a-f]{2} )+", line)]
+    assert got == packets, (description, got, packets)
+    return log
+
+
+def device_regs(vid, pid, typ):
+    values = [vid & 255, vid >> 8, pid & 255, pid >> 8, 0, typ]
+    return [f"+reg{i}={value:x}" for i, value in enumerate(values)]
+
+
+def check_transmission(work, image, labels):
+    program = EOP.copy()
+    for endpoint in range(16):
+        program += [1, endpoint, OUTB, 0x80, OUTB, 0x69, OUTR, 1, OUTR, 2] + EOP
+    verify(work, program, list(map(token, range(16))), "all CRC5s")
+
+    program = image.copy()
+    program[:8] = EOP + [0x0f, 4, CALL, labels["in1x_selected"] >> 3, WAIT]
+    verify(work, program, [token(13)], "endpoint loaded into W", "+reg4=d")
+
+    program = image.copy()
+    program[:6] = EOP + [CALL, labels["in1x"] >> 3, WAIT]
+    profiles = [
+        (0, 0, 1, 1), (0x2341, 0, 5, 4), (0x2dc8, 0x301c, 7, 4),
+        (0x2dc8, 0x310a, 7, 4), (0xfeed, 0x0adb, 1, 2),
+        (0xfeed, 0x0adb, 6, 1), (0x1c40, 0x04d4, 1, 3),
+        (0x1c40, 0x04d4, 0, 2), (0x1c40, 0x04d4, 2, 1),
+    ]
+    for vid, pid, typ, endpoint in profiles:
+        verify(work, program, [token(endpoint)], f"{vid:04x}:{pid:04x}, type {typ}",
+               *device_regs(vid, pid, typ))
+
+    # Use the ROM's SET_PROTOCOL serializer with every possible interface byte.
+    # Return after transmission so this sweep can reuse the same ROM routine.
+    entry = labels["set_protocol"]
+    end = next(addr for addr in range(entry, entry + 30, 2) if image[addr] == OUT4)
+    for first in range(0, 256, 32):
+        program = image.copy()
+        program[end + 3] = RET
+        sequence = EOP.copy()
+        interfaces = range(first, first + 32)
+        for interface in interfaces:
+            sequence += [1, interface, CALL, entry >> 3]
+        program[:len(sequence)] = sequence
+        verify(work, program, list(map(set_protocol, interfaces)), f"SET_PROTOCOL {first}..{first+31}")
+
+def data_packet(pid, payload):
+    bits = int.from_bytes(bytes(payload), "little")
+    checksum = crc(16, 0xa001, bits, 8 * len(payload))
+    return [pid, *payload, checksum & 255, checksum >> 8]
+
+
+def interface(number, protocol, ep, alternate=0):
+    return [9, 4, number, alternate, 1, 3, 1, protocol, 0,
+            9, 0x21, 0x11, 0x01, 0, 1, 0x22, 90, 0,
+            7, 5, 0x80 | ep, 3, 8, 0, 4]
+
+
+def check_enumeration(work, image, labels, speed):
+    scenarios = [
+        ("combo with no matching VID/PID", interface(0, 1, 1) + interface(1, 2, 2),
+         [(0, "ok"), (1, "ok")], [1, 2, 1, 2, 1, 2, 1]),
+        ("empty DATA0 status", interface(0, 1, 1) + interface(1, 2, 2),
+         [(0, "ok"), (1, "empty_data0")], [1, 2]),
+        ("unexpected status ACK fallback", interface(0, 1, 1) + interface(1, 2, 2),
+         [(0, "ok"), (1, "status_ack")], [1, 1]),
+        ("nonempty DATA status fallback", interface(0, 1, 1) + interface(1, 2, 2),
+         [(0, "ok"), (1, "status_payload")], [1, 1]),
+        ("mouse STALL fallback", interface(0, 1, 1) + interface(1, 2, 2),
+         [(0, "ok"), (1, "stall")], [1, 1]),
+        ("mouse NAK fallback", interface(0, 1, 1) + interface(1, 2, 2),
+         [(0, "ok"), (1, "nak")], [1, 1]),
+        ("mouse timeout fallback", interface(0, 1, 1) + interface(1, 2, 2),
+         [(0, "ok"), (1, "timeout")], [1, 1]),
+        ("keyboard-only", interface(0, 1, 1), [(0, "ok"), (1, "setup_stall")], [1, 1]),
+        ("mouse-only", interface(0, 2, 1), [(0, "ok")], [1, 1]),
+        ("TMK legacy", interface(0, 1, 1) + interface(1, 2, 2) + interface(2, 0, 3),
+         [(0, "ok")], [2, 1]),
+    ]
+    entry = 0x7f0
+    program = image + [0] * (entry - len(image)) + EOP + [0x79, labels["enumerate"] >> 3]
+
+    for name, descriptors, protocols, endpoints in scenarios:
+        max_packet = 64 if speed and name not in ("mouse-only", "TMK legacy") else 8
+        vid_pid = [0xed, 0xfe, 0xdb, 0x0a] if name == "TMK legacy" else [0x34, 0x12, 0xcd, 0xab]
+        device = [18, 1, 0, 2, 0, 0, 0, max_packet, *vid_pid, 0, 1, 0, 0]
+        config = [9, 2, 9 + len(descriptors), 0, len(descriptors) // 25, 1, 0, 0x80, 50] + descriptors
+        ack, nak, stall, status = [0xd2], [0x5a], [0x1e], data_packet(0x4b, [])
+        responses = []
+        expected = []
+
+        def exchange(transmit, reply=None):
+            expected.append(transmit)
+            if reply is not None:
+                responses.append(reply)
+
+        def setup(address, payload, response=ack):
+            exchange([0x80, 0x2d, address, 0xe8 if address else 0x10])
+            exchange([0x80, *data_packet(0xc3, payload)], response)
+
+        def read_descriptor(kind, descriptor, address=0):
+            request_type = 0x81 if kind == 0x22 else 0x80
+            setup(address, [request_type, 6, 0, kind, 0, 0, len(descriptor), 0])
+            token_field = [address, 0xe8 if address else 0x10]
+            for index in range(0, len(descriptor), max_packet):
+                pid = 0x4b if index // max_packet % 2 == 0 else 0xc3
+                exchange([0x80, 0x69, *token_field], data_packet(pid, descriptor[index:index + max_packet]))
+                exchange([0x80, 0xd2])
+            exchange([0x80, 0xe1, *token_field])
+            exchange([0x80, *status], ack)
+
+        read_descriptor(1, device)
+        read_descriptor(2, config[:18])
+        setup(0, [0, 5, 1, 0, 0, 0, 0, 0])
+        exchange([0x80, 0x69, 0, 0x10], status)
+        exchange([0x80, 0xd2])
+        setup(1, [0, 9, 1, 0, 0, 0, 0, 0])
+        exchange(token(0), status)
+        exchange([0x80, 0xd2])
+
+        setup(1, [0x21, 0x0a, 0, 0, 0, 0, 0, 0])
+        exchange(token(0), status)
+        exchange([0x80, 0xd2])
+        read_descriptor(0x22, [0] * 9, address=1)
+
+        for iface, outcome in protocols:
+            setup(1, [0x21, 0x0b, 0, 0, iface, 0, 0, 0], stall if outcome == "setup_stall" else ack)
+            if outcome == "setup_stall":
+                continue
+            if outcome == "ok":
+                exchange(token(0), status)
+                exchange([0x80, 0xd2])
+            elif outcome == "empty_data0":
+                exchange(token(0), data_packet(0xc3, []))
+                exchange([0x80, 0xd2])
+            elif outcome == "status_ack":
+                exchange(token(0), ack)
+            elif outcome == "status_payload":
+                exchange(token(0), data_packet(0x4b, [1]))
+            elif outcome == "stall":
+                exchange(token(0), stall)
+            elif outcome == "timeout":
+                exchange(token(0), [])
+            else:
+                for _ in range(3):
+                    exchange(token(0), nak)
+
+        if name == "combo with no matching VID/PID":
+            payloads = (
+                [2, 0, 4, 0, 0, 0, 0, 0], [],        # valid key, empty mouse
+                [0, 0, 5], [1, 6, 0xfe],            # short key, valid mouse
+                [1, 0, 7] + [0] * 13, [1],          # receive limit, short mouse
+            )
+            for endpoint, payload in zip(endpoints, payloads):
+                exchange(token(endpoint), data_packet(0xc3, payload))
+                exchange([0x80, 0xd2])
+            endpoints = endpoints[len(payloads):]
+        for endpoint in endpoints:
+            exchange(token(endpoint), nak)
+        response_image = [byte for reply in responses for byte in (len(reply), *reply)]
+        response_image += [255] * (4096 - len(response_image))
+        (work / "usb_responses.mem").write_text("".join(f"{byte:02x}\n" for byte in response_image))
+        log = verify(work, program, expected, name, "+enumerate_device", f"+entry={entry:x}")
+        if name == "combo with no matching VID/PID":
+            reports = [line for line in log.splitlines() if line.startswith("REPORT ")]
+            assert reports == ["REPORT 1 02 04 0 00 00", "REPORT 2 00 00 1 06 fe",
+                               "REPORT 1 01 07 0 00 00"], reports
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="usb-hid-tx-") as directory:
+        work = Path(directory)
+        for name in ("asukp.py", "ukp.s"):
+            shutil.copyfile(ROOT / "rom" / name, work / name)
+        run(["python3", "asukp.py"], cwd=work)
+        for name in ("ukp.lst", "usb_hid_host_rom.mem"):
+            assert (work / name).read_bytes() == (ROOT / "rom" / name).read_bytes(), f"Stale {name}"
+        image = [int(value, 16) for value in (work / "usb_hid_host_rom.mem").read_text().splitlines()]
+        labels = {name: int(address, 16) for address, name in re.findall(
+            r"^(\w{4})\s+([\w.]+):", (work / "ukp.lst").read_text(), re.M)}
+
+        for speed in (0, 1):
+            run(["iverilog", "-g2012", "-s", "tx_tb", f"-Ptx_tb.FULL_SPEED={speed}", "-o", "tx.vvp",
+                 ROOT / "rtl/ukp.sv", ROOT / "rtl/hid.sv", ROOT / "rtl/usb_hid_host_rom.v", ROOT / "tb/ukp_tx_tb.sv"], cwd=work)
+            check_transmission(work, image, labels)
+            check_enumeration(work, image, labels, speed)
+            program = image.copy()
+            program[:3] = [CALL, labels["doresetwithkeepalive"] >> 3, WAIT]
+            write_image(work, program)
+            print(run(["vvp", "./tx.vvp", f"+recovery_start={labels['.resetloop2']:x}",
+                       "+recovery_end=2"], cwd=work).splitlines()[0])
+            print(f"PASS transmit CRCs, device profiles, and fixed boot endpoint fallback, FULL_SPEED={speed}")
+
+        write_image(work, image)
+        run(["iverilog", "-g2012", "-s", "composite_report_tb", "-o", "reports.vvp",
+             ROOT / "rtl/usb_hid_host.sv", ROOT / "rtl/hid.sv", ROOT / "rtl/ukp.sv",
+             ROOT / "rtl/usb_hid_host_rom.v", ROOT / "tb/composite_report_tb.sv"], cwd=work)
+        print(run(["vvp", "./reports.vvp"], cwd=work).splitlines()[0])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,171 +1,110 @@
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge
 
 from usb_line_driver import UsbLineDriver
 
 
-@cocotb.test()
-async def test_usb_hid_host_reset(dut):
-    clock = Clock(dut.clk, 16.666, unit="ns")
-    usb = UsbLineDriver(dut, "clk", "usb_dp_i", "usb_dm_i", speed=UsbLineDriver.FULL_SPEED)
+ACK = b"\xd2"
+STALL = b"\x1e"
+DATA0 = 0xC3
+DATA1 = 0x4B
+SETUP = 0x2D
+OUT = 0xE1
+IN = 0x69
+SOF = 0xA5
 
-    cocotb.start_soon(clock.start())
+DEVICE_DESCRIPTOR = bytes.fromhex("12 01 00 02 00 00 00 40 c8 2d 78 56 00 01 01 02 03 01")
+CONFIG_DESCRIPTOR = (
+    bytes.fromhex("09 02 22 00 01 01 00 a0 32")  # Configuration
+    + bytes.fromhex("09 04 00 00 01 03 01 01 00")  # HID boot keyboard interface
+    + bytes.fromhex("09 21 11 01 00 01 22 3f 00")  # HID descriptor
+    + bytes.fromhex("07 05 81 03 08 00 0a")  # Interrupt IN endpoint 1
+)
+REPORT_DESCRIPTOR = bytes.fromhex("05 01 09 06 a1 01 05 07 19")  # First nine bytes requested
+KEYBOARD_REPORT = bytes.fromhex("02 00 04 00 00 00 00 00")  # Left Shift + A
 
+
+def data_packet(pid, payload=b""):
+    crc = 0xFFFF
+    for byte in payload:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
+    return bytes([pid]) + payload + (crc ^ 0xFFFF).to_bytes(2, "little")
+
+
+def token(pid, address, endpoint=0):
+    field = address | (endpoint << 7)
+    crc = 0x1F
+    for bit in range(11):
+        feedback = (crc ^ (field >> bit)) & 1
+        crc = (crc >> 1) ^ (0x14 if feedback else 0)
+    return bytes([pid]) + (field | ((crc ^ 0x1F) << 11)).to_bytes(2, "little")
+
+
+class BootKeyboard:
+    def __init__(self, usb):
+        self.usb = usb
+
+    async def exchange(self, expected, reply=None):
+        packet = await self.usb.receive_packet()
+        while packet[0] == SOF:
+            packet = await self.usb.receive_packet()
+        assert packet == expected, f"Expected {expected.hex(' ')}, got {packet.hex(' ')}"
+        if reply is not None:
+            await self.usb.send_packet(reply)
+
+    async def setup(self, address, request, reply=ACK):
+        await self.exchange(token(SETUP, address))
+        await self.exchange(data_packet(DATA0, bytes(request)), reply)
+
+    async def read_descriptor(self, address, request_type, descriptor_type, payload):
+        await self.setup(address, [request_type, 6, 0, descriptor_type, 0, 0, len(payload), 0])
+        await self.exchange(token(IN, address), data_packet(DATA1, payload))
+        await self.exchange(ACK)
+        await self.exchange(token(OUT, address))
+        await self.exchange(data_packet(DATA1), ACK)
+
+    async def control_write(self, address, request):
+        await self.setup(address, request)
+        await self.exchange(token(IN, address), data_packet(DATA1))
+        await self.exchange(ACK)
+
+
+async def check_keyboard_report(dut):
+    await RisingEdge(dut.full_report)
+    await ReadOnly()
+    assert int(dut.typ.value) == 1, "Expected keyboard type"
+    assert int(dut.report_port.value) == 0
+    assert int(dut.port_connected.value) == 0b01
+    assert int(dut.connerr.value) == 0
+    assert int(dut.key_modifiers.value) == KEYBOARD_REPORT[0]
+    assert int(dut.key_0.value) == KEYBOARD_REPORT[2]
+
+
+@cocotb.test(timeout_time=3, timeout_unit="ms")
+async def test_usb_hid_host_keyboard(dut):
+    usb = UsbLineDriver(dut)
+    keyboard = BootKeyboard(usb)
     dut.reset.value = 1
-    dut.cs.value = 1
-    dut.usb_dp_i.value = 1
-    dut.usb_dm_i.value = 0
-
-    await ClockCycles(dut.clk, 10)
-
+    usb.drive(usb.J)
+    cocotb.start_soon(Clock(dut.clk, 16666, unit="ps").start())
+    await ClockCycles(dut.clk, 10, rising=False)
     dut.reset.value = 0
+    await FallingEdge(dut.clk)
+    assert int(dut.typ.value) == 0
 
-    await ClockCycles(dut.clk, 22000)
+    await keyboard.read_descriptor(0, 0x80, 1, DEVICE_DESCRIPTOR[:16])
+    await keyboard.read_descriptor(0, 0x80, 2, CONFIG_DESCRIPTOR[:18])
+    await keyboard.control_write(0, [0, 5, 1, 0, 0, 0, 0, 0])  # SET_ADDRESS
+    await keyboard.control_write(1, [0, 9, 1, 0, 0, 0, 0, 0])  # SET_CONFIGURATION
+    await keyboard.control_write(1, [0x21, 0x0A, 0, 0, 0, 0, 0, 0])  # SET_IDLE
+    await keyboard.read_descriptor(1, 0x81, 0x22, REPORT_DESCRIPTOR)
+    await keyboard.control_write(1, [0x21, 0x0B, 0, 0, 0, 0, 0, 0])  # SET_PROTOCOL (boot)
+    await keyboard.setup(1, [0x21, 0x0B, 0, 0, 1, 0, 0, 0], STALL)  # No mouse interface
 
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 1200)
-
-    KEYBOARD_DEVICE_DESCRIPTOR_0 = bytes(
-        [
-            0xC3,  # DATA0
-            0x10,  # bLength: 16 bytes
-            0x01,  # bDescriptorType: DEVICE
-            0x00,
-            0x02,  # bcdUSB: USB 2.0
-            0x00,  # bDeviceClass: per-interface
-            0x00,  # bDeviceSubClass
-            0x00,  # bDeviceProtocol
-            0x40,  # bMaxPacketSize0: 64 bytes
-            0x00,  # CRC16
-            0x00,
-        ]
-    )
-
-    KEYBOARD_DEVICE_DESCRIPTOR_1 = bytes(
-        [
-            0xC3,  # DATA0
-            0xC8,
-            0x2A,  # idVendor: 0x2DC8
-            0x78,
-            0x56,  # idProduct: 0x5678
-            0x00,
-            0x01,  # bcdDevice: device version 1.00
-            0x01,  # iManufacturer: string index 1
-            0x02,  # iProduct: string index 2
-            0x00,  # CRC16
-            0x00,
-        ]
-    )
-
-    # fmt: off
-
-    KEYBOARD_DEVICE_DESCRIPTOR_2 = bytes(
-        [
-            0xC3,  # DATA0
-            0x03,  # iSerialNumber: string index 3
-            0x01,  # bNumConfigurations: 1 configuration
-            0x00,  # CRC16
-            0x00
-        ]
-    )
-
-    # fmt: on
-
-    await usb.send_packet(KEYBOARD_DEVICE_DESCRIPTOR_0)
-
-    await ClockCycles(dut.clk, 1200)
-
-    await usb.send_packet(KEYBOARD_DEVICE_DESCRIPTOR_1)
-
-    await ClockCycles(dut.clk, 1200)
-
-    #    await usb.send_packet(KEYBOARD_DEVICE_DESCRIPTOR_2)
-
-    #    await ClockCycles(dut.clk, 1720)
-
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 1520)
-
-    KEYBOARD_CONFIG_DESCRIPTOR = bytes(
-        [
-            0xC3,
-            # --- Configuration ---
-            0x09,
-            0x02,
-            0x22,
-            0x00,
-            0x01,
-            0x01,
-            0x00,
-            0xA0,
-            0x32,
-            # --- Interface ---
-            0x09,
-            0x04,
-            0x00,
-            0x00,
-            0x01,
-            0x03,
-            0x01,
-            0x01,
-            0x00,
-            # --- HID ---
-            0x09,
-            0x21,
-            0x11,
-            0x01,
-            0x00,
-            0x01,
-            0x22,
-            0x3F,
-            0x00,
-            # --- Endpoint ---
-            0x07,
-            0x05,
-            0x81,
-            0x03,
-            0x08,
-            0x00,
-            0x0A,
-        ]
-    )
-
-    await usb.send_packet(KEYBOARD_CONFIG_DESCRIPTOR)
-
-    await ClockCycles(dut.clk, 16000)
-
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 1000)
-
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 2000)
-
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 1000)
-
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 2000)
-
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 1000)
-
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 2000)
-
-    await usb.send_packet(bytes([0xA5, 0x5A]))
-
-    await ClockCycles(dut.clk, 1000)
-
-    await usb.send_packet(KEYBOARD_CONFIG_DESCRIPTOR)
-
-    await ClockCycles(dut.clk, 5280)
-    await ClockCycles(dut.clk, 5280)
+    report = cocotb.start_soon(check_keyboard_report(dut))
+    await keyboard.exchange(token(IN, 1, endpoint=1), data_packet(DATA0, KEYBOARD_REPORT))
+    await keyboard.exchange(ACK)
+    await report
