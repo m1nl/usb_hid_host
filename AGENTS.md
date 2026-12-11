@@ -1,367 +1,290 @@
 # Project notes for future runs
 
-## Structure
+## Verilog and SystemVerilog
 
-- `rtl/usb_hid_host.v` contains both the public `usb_hid_host` module and the
-  `ukp` microcode processor. There is no separate `rtl/ukp.v`.
-- The host handles descriptor registers, endpoint selection, polling intervals,
-  report storage, and keyboard/mouse/gamepad decoding. UKP handles USB signaling,
-  instruction execution, speed detection, and byte strobes.
-- `rom/ukp.s` is the microcode source. `rom/asukp.py` generates
-  `rom/ukp.lst` and `rom/usb_hid_host_rom.mem`. Run it from `rom/`:
-  `cd rom && python3 asukp.py`. Keep both generated files consistent with source.
-- `rtl/usb_hid_host_rom.v` and `rtl/usb_hid_host_dual_rom.v` provide synchronous
-  ROM interfaces. ROM capacity is 1024 nibbles; the refactored version reviewed
-  on 2026-10-07 uses all 1024, so check capacity after microcode edits. Branch/call
-  targets are aligned to four-nibble boundaries by the assembler.
-- ROM loading uses a filename relative to the simulator's working directory.
-  Ensure `usb_hid_host_rom.mem` is available there when running simulations.
-- `Xilinx/` contains dual-port integration, reset synchronization, and timing/
-  pin constraints. `README.md` covers hardware setup and tested devices.
-- `examples/icepi-zero/` is the runnable ECP5 board example: `top.sv`, `pll.sv`,
-  `icepi-zero.lpf`, and a Makefile. It uses a 50 MHz input and a 60 MHz USB PLL.
-- `tb/` contains a cocotb wrapper, USB line driver, and an enumeration waveform
-  exercise. It does not provide comprehensive assertions for decoded reports.
-- Root `wow.v` was supplied as a previous 16-byte-buffer implementation for
-  comparison. It defines the same module names as the active RTL; do not compile
-  them together. Its availability/tracking may change between runs.
+- Use the `verilog-coding` and `verible-formatter` skills when creating or
+  modifying Verilog or SystemVerilog files.
+- Keep one ordinary module port per declaration with an explicit `wire` or
+  `reg` type. Preserve port order, width, signedness, and driving semantics.
+- Verible-managed files have the standalone marker `// @formatter: verible`
+  within the last ten lines. Preserve existing markers and run the skill's
+  formatter after editing managed files. Format unmarked files manually and
+  get permission before adding a marker to an existing file.
 
-## Report handling and a verified regression fix
+## Current structure
 
-- `FULL_SPEED=1` requires a 60 MHz clock; `FULL_SPEED=0` requires 12 MHz.
-- `typ`: 0 = no identified device, 1 = keyboard, 2 = mouse, 3 = gamepad.
-  `typ_next` is derived from captured interface descriptors. `connected` becomes
-  true when enumeration finishes; `typ` changes at the first received report.
-- Descriptor registers 0..3 contain VID/PID, little-endian; 4..6 contain interface
-  class/subclass/protocol. Enumeration relies on report-buffer wraparound.
-- The reviewed host keeps eight storage bytes while polling up to 16 payload
-  bytes. `report_mask` selects original byte offsets and packs selected bytes
-  into `dat[]` using `dat_idx`. `rcvct` tracks original offsets; `crc_tail` is
-  used to roll back the storage index at packet completion.
-- Select enumeration's all-ones mask using `!connected`. During polling, choose
-  device masks using `typ_next`, not `typ`: otherwise the first report gets the
-  wrong layout. This was reproduced and fixed during the review.
-- UKP can strobe CRC bytes for packets shorter than the requested receive length;
-  it suppresses CRC strobes at the requested length limit. Check short packets,
-  first reports, and packet boundaries when changing masks or counters.
+- `dualport` is the current implementation. The previous core is on `main`.
+  Check the branch before backporting changes or using old integration examples.
+- `rtl/usb_hid_host.sv` is the public top. One instance serves both physical
+  ports and shares one `ukp` sequencer, `hid` decoder, and microcode memory.
+  The supplied RTL and firmware target `PORTS=2`.
+- `rtl/ukp.sv` implements USB signaling, bit stuffing, speed detection, byte
+  strobes, and instruction execution. `rom/ukp.s` handles enumeration, device
+  classification, polling cadence, endpoint selection, and special requests.
+  `rtl/hid.sv` captures descriptor bytes, packs selected report bytes, and
+  decodes keyboard, mouse, and gamepad data. The public top latches the outputs.
+- `FULL_SPEED=1` uses a 60 MHz clock and supports both device speeds.
+  `FULL_SPEED=0` uses a 12 MHz clock for low speed. The production interval
+  counter divides a millisecond by `PORTS`, so the two-port scheduler ticks
+  every 0.5 ms.
+- `examples/icepi-zero/` is the runnable ECP5 board example. Its PLL derives
+  the 60 MHz USB clock from the board's 50 MHz input. `Xilinx/` contains the
+  migrated two-port wrapper, a reset synchronizer, and board integration
+  references.
+- Older files such as a user-supplied `wow.v` may duplicate active module
+  names. Compile the current split RTL for `dualport`.
 
-## 8BitDo Micro mapping
+## Microcode memory and runtime updates
 
-For D-Input VID/PID `2dc8:9020`, mask `16'h0302` selects zero-based report bytes
-1, 8, and 9 into `dat[0]`, `dat[1]`, and `dat[2]`, respectively.
+- Edit `rom/ukp.s` and regenerate both outputs from the repository root with
+  `(cd rom && python3 asukp.py)`. Keep `rom/ukp.lst` and
+  `rom/usb_hid_host_rom.mem` in sync.
+- The memory has 2,048 byte-wide entries and 11-bit addresses. The current
+  image uses 1,504 entries. The assembler aligns branch and call targets to
+  eight-entry boundaries and does not enforce the memory capacity. Check the
+  generated image and targets after microcode edits.
+- `MEMORY_FILE` initializes both ROM variants. A relative path is resolved from
+  the simulator or synthesis working directory. The IcePi Zero and cocotb
+  directories have links to the repository image.
+- `DUAL_ROM=0` selects `rtl/usb_hid_host_rom.v` and drives `rom_b_dout` to
+  zero. `DUAL_ROM=1` selects `rtl/usb_hid_host_dual_rom.v`. Include the dual
+  module in the source list for the writable configuration.
+- In dual mode, port A fetches UKP instructions. Port B is synchronous to
+  the same `clk`. Use `rom_b_addr[10:0]`, `rom_b_en`, `rom_b_we`, and
+  `rom_b_din[7:0]` for writes. An enabled read with `rom_b_we=0` updates
+  `rom_b_dout[7:0]`. The output holds during writes and disabled cycles.
+- Hold the host in reset during a patch, then read back the bytes before
+  releasing reset. Writes survive host reset. FPGA reconfiguration reloads
+  the boot image. A port A fetch concurrent with a same-address write has
+  device-dependent data.
+- Keeping reads and writes mutually exclusive on port B and using
+  `no_rw_check` for cross-port collisions mapped the writable memory to one
+  ECP5 `DP16KD` in synthesis. The read-during-write variants tried in that
+  comparison consumed two blocks and additional logic.
 
-- `dat[0][3]` disables directions when set; bits 2..0 encode the circular hat
-  (0 = up, proceeding clockwise through 7 = up-left).
-- A/B/X/Y use `dat[1]` bits 0/1/3/4, respectively.
-- Select/Start use `dat[2]` bits 2/3.
-- `game_extra[3:0]` = `{L2, L, R2, R}` =
-  `{dat[2][0], dat[1][6], dat[2][1], dat[1][7]}`.
-- This decoder was verified identical to the Micro block in `wow.v` after
-  remapping original byte indices 1/8/9 to packed indices 0/1/2. This establishes
-  equivalence to that implementation, not independent hardware validation.
+## Report handling
 
-## Useful verification
+- `typ` describes the report associated with `full_report`. Value 0 means no
+  report type, 1 is keyboard, 2 is mouse, and 3 is gamepad. Sample `report_port` and
+  `typ` on the same strobe. The last report type can remain after a disconnect.
+  Use `port_connected[p]` for enumeration status. It reflects `connected[p]`
+  with `connerr[p]` excluded.
+- Keyboard and mouse outputs are shared. The top tracks the last owning port
+  independently for each type and emits zeroed release reports when that port
+  goes down. Composite releases have an idle clock between them. The six
+  keyboard slots are `key_0` through `key_5`. Mouse deltas are signed and
+  should be consumed once per mouse report.
+- Gamepad directions and buttons are indexed by port and latch independently.
+  Extra buttons for port `p` occupy `game_extra[4*p +: 4]`.
+- VID and PID are saved per port. Microcode addresses 0–3 access their
+  little-endian bytes. Address 4 is a temporary descriptor byte, and
+  `LOAD 5` reads the current port's type. The classifier reuses address 4
+  for the interface class, subclass, and protocol.
+- Enumeration depends on the all-ones report mask and buffer wraparound.
+  During polling, select masks using the sequencer's `typ_next` for the
+  active port. Using the decoded `typ` there previously corrupted the first
+  report's layout.
+- The decoder has eight storage bytes and interrupt reads can receive up to
+  16 payload bytes. `report_mask` selects original byte offsets, `rcvct`
+  tracks those offsets, and `dat_idx` packs selected bytes. `crc_tail` rolls
+  back the storage index at packet completion. Short packets can strobe CRC
+  bytes, while the receive limit can suppress them. Check the first report,
+  short packets, full-length packets, and packet boundaries when editing
+  masks or counters. A count of 16 strobes alone cannot distinguish 16 payload
+  bytes from 14 payload bytes plus CRC.
+- The UKP sampling block discards a stuffed bit when `nrzrxct == 6`. Preserve
+  the same guard on the byte strobe:
+  `if (ukprdy && nrzrxct != 6 && bitaddr[2:0] == 3'b000)`. Without it, stuffing
+  at a byte boundary duplicated the preceding byte. The user confirmed the
+  fix on hardware for spurious 8BitDo Pro 3 directions during small horizontal
+  stick movements. Focused Icarus tests reproduced the duplicate at both speeds
+  by forcing the receive sample and NRZI path.
+- The X-Input mask `16'h02bd` packs original offsets 0, 2, 3, 4, 5, 7, and 9.
+  The high bytes of the left-stick X and Y axes are `dat[5]` and `dat[6]`.
 
-From the repository root:
+### Device profiles
+
+- Conventional boot combos use keyboard interface 0 on endpoint 1 and mouse
+  interface 1 on endpoint 2. A failed mouse setup falls back to keyboard-only
+  polling. The mouse status path accepts an empty DATA0 or DATA1 packet and
+  retries NAK with a bounded count. It rejects an ACK-only or nonempty DATA
+  status reply.
+- Preserve the dedicated Pi-top keyboard/trackpad (`1c40:04d4`) and TMK ADB
+  converter (`feed:0adb`) paths when changing generic combo polling. Pi-top
+  includes a dummy media-key endpoint read. TMK uses a dedicated mouse mask.
+  Logitech Unifying and TMK were hardware-tested as keyboard and mouse combos
+  on `dualport`.
+- The Arduino/SparkFun profile now lives in microcode. The CDC IAD tuple
+  `02/00/00` and VID `2341` or `1b4f` select internal type 5 for any PID.
+  The Caterina bootloader's `02/02/01` layout is excluded. The profile uses
+  IN endpoint 4 and mask `16'h01fe`, which skips report ID 2 and keeps the
+  standard eight-byte keyboard payload. `KEYBOARD_SUPPORT` gates decoding,
+  and the old `FORCE_ARDUINO_KEYBOARD` parameter belonged to the previous core.
+- The Arduino profile assumes standard AVR CDC + Keyboard layout with
+  Keyboard as the sole HID producer. Arduino Keyboard 1.0.7 and the user's
+  NicoHood HID-Project 2.8.4 `Keyboard` API use the expected report ID and
+  payload. The HID-Project `BootKeyboard` API has no report ID. NKRO and
+  CDC-disabled or rearranged layouts require different handling.
+- For the 8BitDo Micro in D-Input mode (`2dc8:9020`), mask `16'h0302` packs
+  original bytes 1, 8, and 9 into `dat[0:2]`. `dat[0][3]` disables directions
+  when set. Bits 2:0 encode the circular hat starting at up. A/B/X/Y use
+  `dat[1]` bits 0/1/3/4. Select/Start use `dat[2]` bits 2/3.
+  Extra buttons `{L2, L, R2, R}` are
+  `{dat[2][0], dat[1][6], dat[2][1], dat[1][7]}`. The mapping was checked
+  against the earlier `wow.v` implementation.
+
+## Control-transfer invariants
+
+- Capture descriptor fields before `status_read00`, since later traffic can
+  overwrite the shared report buffer. A control read finishes with OUT to the
+  current device address, a zero-payload DATA1 with CRC16 bytes `00 00`, and
+  a device handshake. `status_read00` and `status_read10` retry NAK and use
+  the combined STALL/timeout failure path.
+- After the SET_ADDRESS status ACK, `address_recovery` calls `frame` four
+  times and the following SET_CONFIGURATION setup waits once more. Five
+  half-millisecond boundaries allow for a partial first interval. Three
+  boundaries were sufficient in the old one-port version and too short
+  after the two-port migration. The current native-timer bench measured
+  2.004–2.504 ms at full speed and 2.011–2.509 ms at low speed across three
+  starting phases.
+- UKP has a two-entry return stack. Use tail jumps to avoid a third nested
+  CALL. Keep outgoing bytes contiguous, including the EOP timing. The shared
+  `status_zlp` path tail-jumps to `rcvdt` after EOP/HIZ.
+- The optional HID report-descriptor read requests nine bytes and discards
+  their contents. Successful reads use OUT status. A STALL can skip the
+  optional request. The core decodes fixed layouts and profiles.
+- Preserve the user's area priority. Receive CRC validation is deliberately
+  omitted, and the user accepted one STALL/timeout flag when both failures
+  lead to the same recovery. General data-toggle duplicate suppression,
+  generic short-packet termination, and X-Input vendor-read OUT status have
+  been identified as remaining protocol work. SOF uses a constant frame
+  number. Several SETUP and SET_ADDRESS handshake paths still have limited
+  error handling.
+- Relevant USB 2.0 sections include 8.5.3 for control transfers, 8.6 for data
+  toggles, 9.2.6.2–3 for reset and address recovery, and 7.1.18.1 for packet
+  timing.
+
+## Xilinx integration
+
+- `Xilinx/usb_hid_host_dual.v` now instantiates one shared host with both USB
+  lanes. It uses the internal single-port ROM and preserves the existing
+  application ports. Do not restore the old two-host arrangement or its
+  external ROM, `cs`, `busy`, and `dbg_hid_regs` connections.
+- Keyboard and optional mouse reports cross from `usb_clk` to `clk` as
+  complete records through one XPM asynchronous FIFO. Output strobes have
+  an idle cycle between events. Keep the existing initial clear report and
+  the four public keyboard slots in this wrapper. Gamepad state crosses
+  independently per port through `xpm_cdc_array_single`, and connection
+  errors use `xpm_cdc_pulse`.
+- `DEBUG=1` selects physical port 0, `DEBUG=2` selects port 1, and `DEBUG=0`
+  disables output. `DEBUG_MODE=0` captures raw HID data for reports from
+  the selected connected port. Mode 1 logs connection status changes and
+  mode 2 logs USB line transitions. The README gives the current bit layout.
+- `Xilinx/system_top.v` is an IOBUF snippet for a board top.
+  `Xilinx/system_constr.xdc` is board-specific.
+  `Xilinx/usb_hid_host_dual.xdc` references the wrapper's
+  `util_reset_sync_0` instance. Compile the wrapper and reset synchronizer
+  alongside the split core in Vivado with XPM support.
+- The wrapper passed Verilog-2005 syntax and Icarus elaboration against the
+  current core with missing XPM modules skipped. Earlier behavior checks used
+  temporary synthetic XPM models. Vivado synthesis and board testing for the
+  migrated wrapper remain unverified.
+
+## Verification
+
+Run the checks relevant to the request and respect task-specific limits on
+simulation or hardware access. The following commands are available from the
+repository root.
 
 ```sh
-verilator --lint-only -Wno-fatal --top-module usb_hid_host rtl/usb_hid_host.v
-verilator --lint-only -Wno-fatal -GFULL_SPEED=0 --top-module usb_hid_host rtl/usb_hid_host.v
+verilator --lint-only -Wno-fatal --top-module usb_hid_host \
+  rtl/usb_hid_host.sv rtl/ukp.sv rtl/hid.sv \
+  rtl/usb_hid_host_rom.v rtl/usb_hid_host_dual_rom.v
+verilator --lint-only -Wno-fatal --top-module usb_hid_host -GFULL_SPEED=0 \
+  rtl/usb_hid_host.sv rtl/ukp.sv rtl/hid.sv \
+  rtl/usb_hid_host_rom.v rtl/usb_hid_host_dual_rom.v
 git diff --check
 ```
 
-Run the existing cocotb bench from `tb/` with `make` after installing its
-requirements in an appropriate environment. On the reviewed environment,
-Icarus Verilog and Verilator were available, but `cocotb-config` was not on PATH.
-Recheck tool availability instead of assuming this remains true.
+- `python3 tb/test_control_read_status.py` regenerates the ROM in a temporary
+  directory, compares generated files, checks capacity, and runs standalone
+  Icarus tests. OUT status at addresses 0 and 1 covers ACK, NAK retry, STALL,
+  and receive timeout at both speeds. The status bench accelerates frame
+  timing. The separate address recovery bench uses the production timer.
+  The writable ROM bench patches a program above address `0x3ff`, reads it
+  back, and checks that UKP executes it after reset.
+- `python3 tb/test_arduino_keyboard.py` injects AVR descriptor and report
+  bytes at the UKP/HID interface. It runs the actual classifier and endpoint
+  routines, covering both VIDs, multiple PIDs, Caterina rejection, ordinary
+  boot keyboard controls, report decoding, and disabled keyboard support.
+- `python3 tb/test_port_metadata.py` checks connection bits, report source
+  ports, independent gamepad state, keyboard and mouse releases, and default
+  and alternate `MEMORY_FILE` paths.
+- `python3 tb/test_ukp_tx.py` checks generated assets, token CRC5, SET_PROTOCOL
+  CRC16, enumeration and boot-combo fallback, reset recovery, and composite
+  release events. It uses Icarus and runs the transmit scenarios at both
+  speeds.
+- `make -C tb` with Verilator and the dependencies in `tb/requirements.txt`
+  drives a synthetic full-speed keyboard over D+/D−. The first interrupt
+  report must set `typ == 1` and decode Left Shift plus A. The `VERILATOR`
+  define shortens the frame timer and disables receive timeout, so that
+  bench does not verify production timing. See `tb/README.md`.
 
-`VERILATOR` changes UKP frame timing and disables its receive timeout for the
-existing bench. Passing simulation under that define does not verify production
-timing or timeout behavior. Focused Icarus simulations driving the host's UKP
-interface verified first/subsequent mouse and Micro report equivalence; those
-temporary harnesses were not added to the repository and did not test the PHY.
+## ECP5 build and area work
 
-## ECP5 LUT optimization findings (2026-10-05)
+- The user's target is ECP5 and the area priority is minimum packed LUT usage.
+  For area exploration, track timing separately and remeasure on the actual
+  board top. The IcePi Zero example targets ECP5-25K/CABGA256. Its LED demo
+  leaves some core outputs unused, which affects the synthesis result.
+- Use `make -C examples/icepi-zero build` for a build without programming.
+  Bare `make` and `debug` load the board, and `install` writes flash.
+  The generated `synth.log` and `pnr.log` are ignored in that example.
+- Use temporary mirrors for comparisons to preserve working sources and
+  bitstreams. Area experiments may use nextpnr's `--timing-allow-fail`.
+  `.SECONDARY:` in a temporary Makefile preserves the JSON/config
+  intermediates. The current IcePi Zero recipe uses `synth_ecp5 -abc9`.
+- Packed nextpnr `TRELLIS_COMB` sites include carry-chain and constant cells.
+  Treat historical counts below as measurements of the old design and flags,
+  without applying them directly to the shared two-port core.
 
-The user's target is ECP5 and the priority is minimum LUT usage. Timing failures
-are not a blocker for area exploration; record timing separately without making
-it the selection criterion.
+### Historical measurements from the previous core
 
-Use `examples/icepi-zero` to measure the actual implementation. The reviewed
-example targets ECP5-25K / CABGA256, with full-speed and all three device classes
-enabled. Its LED demo leaves debug ports, mouse movement, and some gamepad
-outputs unused. Connecting more outputs can change synthesis results.
+Using Yosys 0.68 and nextpnr-ecp5 0.10 on the board example at baseline
+`41275e6`, the default recipe used 978 packed sites. The combination of
+`-nowidelut -noccu2`, shared PC arithmetic, and parallel register loads used
+694 sites and 332 FFs, down from 335 FFs, with one EBR and one PLL. With
+those flags, the baseline and shared-PC-only variants used 779 and 725 sites
+respectively. The combined design passed all 755 matched equivalence points
+for `FULL_SPEED=1` and built through ecppack. Recheck the new mapping before
+using these changes as area recommendations. Artifacts were under
+`/tmp/usb_hid_lut_review/`.
 
-Run `make build` from that example for synthesis, nextpnr, and ecppack. Bare
-`make` defaults to `debug`, which programs the board; `install` writes flash.
-Use temporary mirrors for comparisons to preserve working sources and existing
-bitstreams. For area experiments, `--timing-allow-fail` can be added to nextpnr.
-The Makefile's JSON/config files are intermediates and may be deleted after a
-successful build; `.SECONDARY:` in a temporary recipe preserves them.
+The older Arduino VID profile was measured under `-abc9`. The original
+profile comparison was 812 to 831 packed sites and 347 to 348 FFs. Alternative
+case selectors cost 884 and 866 sites versus 831. Registering IN, OUT, or
+both payloads cost 882, 850, or 895 sites versus 831. A registered
+descriptor-guard predicate reduced a different guarded variant from 861 to
+823 sites with one more FF. The current microcode owns classification and
+endpoint choice, so these numbers apply to the previous RTL.
+Artifacts included `/tmp/promicro_vid_profile/`,
+`/tmp/usb_payload_register_review/`, `/tmp/arduino_descriptor_guard/`, and
+`/tmp/arduino_keyboard_register/`.
 
-Measurements used Yosys 0.68 and nextpnr-ecp5 0.10, with the original baseline
-at commit `41275e6`. These are nextpnr **packed TRELLIS_COMB sites**, including
-carry-chain and constant cells, rather than just Yosys `LUT4` cell counts:
+## Historical protocol investigations
 
-| Configuration | Packed LUT sites |
-|---|---:|
-| Original RTL and default synthesis | 978 |
-| Original RTL, `-nowidelut -noccu2` | 779 |
-| Shared PC arithmetic, same flags | 725 |
-| Shared PC arithmetic + parallel loads, same flags | 694 |
-
-The best tested combination saved 29% of packed LUT sites, reduced flip-flops
-from 335 to 332, and retained one EBR and one PLL. Recommended changes:
-
-1. Use `synth_ecp5 -nowidelut -noccu2 -top top -json ...` for this example.
-2. In UKP's combinational state machine, select `pc_step` as 0 for hold, 1 for
-   normal advance, or 3 for skipping branch operands. Compute `pc + pc_step`
-   once, with `pc_override` for reset, RET, and absolute branch targets. Preserve
-   the original state transitions and return-stack handling.
-3. Replace the `load_data` if/else chain with a single `case (addra)` covering
-   0..7 (descriptor registers), 8..11 (endpoint payloads), 12 (X-Input), and
-   13 (polling interval). Invalid addresses must continue holding `load_data`.
-
-Results are sensitive to the top and mapping options: the load rewrite saved
-only 10 sites by itself in the board example; its savings are not additive with
-other changes. Binary FSM encoding reduced FFs but was worse than the selected
-combination for packed LUTs. The ROM already infers one block RAM, so forcing
-that mapping saved nothing. Explicit register banks, filter-count rewrites,
-direct mask predicates, and `wk + 15` did not show consistent complete-design
-savings. Do not narrow counters or specialize registers to the microcode without
-checking packet-length/reachability assumptions and equivalence.
-
-Verification of the combined RTL used flattened, memory-mapped gold/gate
-designs, followed by `equiv_make`, `equiv_simple`, `equiv_induct -seq 4`, and
-`equiv_status -assert`: all 755 matched equivalence points passed for
-`FULL_SPEED=1`, including the external ROM interface. The actual example built
-through ecppack in temporary copies. Its mapped netlist passed
-`hierarchy -check` and `check -assert`. No hardware was programmed or tested.
-
-For a separate mapped-netlist check, read the top module from JSON together with
-Yosys's ECP5 primitive libraries. In the reviewed Yosys installation these are
-`+/lattice/cells_sim_ecp5.v` and `+/lattice/cells_bb_ecp5.v`. The synthesis JSON
-also contains primitive module stubs: filter it to `top` before loading it with
-those libraries to avoid duplicate definitions or missing parameter metadata.
-
-Detailed experiment artifacts are in `/tmp/usb_hid_lut_review/`: `REPORT.md`,
-`recommended.patch`, `board_summary.json`, synthesis/equivalence scripts and
-logs, and `board_loadpc_nocarry/` with the selected build. These files are
-temporary; the algorithms and measurements above are the persistent record.
-Re-measure after RTL, top-level, or toolchain changes.
-
-## TMK enumeration and microcode review (2026-10-07)
-
-The user's priority remains minimum implementation size/LUT usage. They
-deliberately omit receive CRC checking for simplicity. Do not introduce separate
-timeout and STALL handling merely for protocol completeness: the user accepted
-a combined failure flag when the chosen policy is reset and enumerate again.
-Separate flags were discussed but not implemented.
-
-### TMK findings
-
-- `tmk.txt` is the supplied `lsusb -v` dump for `feed:0adb`, the TMK ADB converter.
-  `tmk_keyboard/` contains firmware and its LUFA submodule. Both are currently
-  untracked user inputs; do not accidentally include them in commits.
-- The converter's three interfaces are keyboard 0 / IN endpoint `0x81`, mouse
-  1 / `0x82`, and debug console 2 / `0x83`. The user only needs the keyboard.
-  Interface 0 matches the host's fixed interface selection and endpoint 1.
-- The keyboard sends eight-byte 6KRO reports without a report ID. Its format
-  matches the existing decoder. Focused host-interface Icarus tests passed
-  first/subsequent keyboard reports and exclusion of strobed CRC bytes; these
-  bypassed the PHY and did not establish hardware compatibility.
-- The main reproduced enumeration failure was missing OUT status after
-  GET_DESCRIPTOR. USB control reads finish with OUT to endpoint 0, zero-payload
-  DATA1 (empty-payload CRC16 bytes `00 00`), then the device handshake. Use the
-  current device address, not always address 0.
-- In TMK's LUFA revision `d6a7df4f78898957fa6d5b63e62015ce763560d4`, the control
-  stream waits for OUT status. A new SETUP aborts that stream, after which
-  `USB_Device_ProcessControlRequest()` can clear the new SETUP and stall EP0.
-  A mock-endpoint reproduction using actual LUFA function code demonstrated
-  this request-loss path and avoided it when OUT status was supplied. No USB
-  trace or hardware validation was performed.
-
-### Active fixes and refactor
-
-- Descriptor registers are saved before `status_read00`, since receive traffic
-  can alter `dat[]`. Device/configuration reads now finish with OUT status and
-  retry NAK; their combined STALL/timeout failure restarts enumeration.
-- SET_ADDRESS recovery crosses three frame boundaries after the status ACK:
-  the first boundary may represent only a partial millisecond. SOF/keep-alive
-  traffic continues, and the next address-1 request is delayed at least 2ms.
-- `get_hid_report` was initially commented out to free space, then restored in
-  the active refactor (`bd0c83f`). It still requests only nine descriptor bytes
-  and ignores their contents; this is not HID report-descriptor parsing. A
-  successful read calls `status_read10`; its STALL path skips the status stage.
-- `read_control00` shares the device/configuration receive loop. `control_in10`
-  receives one address-1 control packet, retries NAK, and returns failure flags
-  without ACKing STALL. Callers supply the remaining receive count in `wk` and
-  decide whether to loop, skip an optional request, or abort. SET_CONFIGURATION
-  now checks the returned combined failure flag.
-- `setup_frame00` / `setup_frame10` share SETUP scheduling. `frame` uses
-  `wait; bjmp sof`. Outgoing request routines tail-jump to `rcvdt` after EOP/HIZ,
-  eliminating repeated receive calls at their call sites. `status_zlp` shares
-  the DATA1 zero-length packet and tail-jumps to `rcvdt`.
-- UKP has only two return-stack entries. Use tail jumps to avoid a third nested
-  CALL. Keep outgoing packet bytes contiguous: splitting byte runs or moving
-  EOP behind extra CALL/branch instructions can disturb serializer bit timing.
-  That was a design concern, not a fully measured timing result for every
-  rejected candidate.
-- Measured assembler sizes, including alignment: prior working source 1008
-  nibbles; naive restored read plus address-1 status 1148; shared refactor 1020;
-  refactor plus SET_CONFIGURATION failure check 1024. The active source uses
-  the last combination and has no spare ROM nibbles. The assembler does not
-  enforce capacity; always check the generated image and branch targets.
-
-### Verification and limitations
-
-- `python3 tb/test_control_read_status.py` assembles a temporary copy, checks
-  generated files for consistency/capacity, and runs standalone Icarus tests
-  without cocotb. `control_read_status_tb.v` checks ACK, NAK retry, STALL, and
-  production receive timeout. It accelerates the frame timer and disables the
-  watchdog, so it does not validate production frame/watchdog behavior.
-- `address_recovery_tb.v` uses the production frame timer at three initial
-  phases for both FULL_SPEED settings. The measured recovery delays were about
-  2.004..3.004ms at full speed and 2.012..3.010ms at low speed.
-- The status runner uses in-range return sentinel `1023` and tests OUT status
-  at addresses 0 and 1, at both speeds. Previously it used `prgend=0x400`,
-  which wrapped the 10-bit PC to zero and failed in unrelated code with
-  `Bad SOF 00000000`; that was a test failure rather than a protocol regression.
-- Temporary artifacts: `/tmp/tmk_hid_review/` contains the LUFA reproduction,
-  host report test, and focused timing exercises. `/tmp/ukp_rom_refactor/`
-  contains measured candidates, `recommended.patch`, `recommended/` with the
-  refactored source/listing/ROM, and `check.py` with the prototype checks.
-  Temporary files may disappear; the active repository is the source of truth.
-- Focused receive-to-ACK timing exercises measured about 4.7 full-speed and
-  4.3 low-speed bit times for selected paths in the pre-refactor microcode.
-  These were not exhaustive timing tests of the active refactor. No complete
-  device enumeration simulation, formal equivalence, or hardware test of the
-  refactor was performed.
-
-### Remaining protocol work discussed, not implemented
-
-- UKP still initializes `stall=1` at receive start, making timeout and STALL
-  indistinguishable. It recognizes PID low nibbles without checking PID
-  complements or explicitly requiring the expected ACK/DATA response type.
-- SETUP handshakes remain unchecked. SET_ADDRESS status and interrupt polling
-  still lack a failure check before `sendack`; their recovery is less reliable
-  than the updated mandatory configuration/descriptor paths.
-- Optional SET_IDLE/SET_PROTOCOL requests skip combined STALL/timeout failures.
-  This is the current compatibility policy, not proof of request success.
-- Short-packet termination and DATA0/DATA1 duplicate suppression remain missing.
-  SOF frame number remains constant zero. XInput's vendor control read still
-  lacks the final address-1 OUT status stage.
-- USB reference sections: 8.4.6.4 (SETUP response), 8.5.3/8.5.3.1 (control
-  status), 8.5.3.2 (short packets), 8.6 (toggles), 9.2.6.2/3 (reset/address
-  recovery), and 7.1.18.1 (inter-packet delay) in the USB 2.0 specification.
-
-## UKP receive bit-stuffing regression fix (2026-10-07)
-
-- The user reproduced random `game_u` / `game_d` activation during small
-  horizontal analog-stick movements on an 8BitDo Pro 3. Larger deflections
-  behaved reliably. After applying the fix below, the user confirmed on
-  hardware that bit stuffing was the cause and the symptom was resolved.
-- In UKP's sampling block in `rtl/usb_hid_host.v`, a stuffed bit is discarded
-  when `nrzrxct == 6`, holding `bitaddr` and the receive shift register. The old
-  byte-strobe condition checked only `ukprdy` and `bitaddr[2:0] == 0`. If the
-  stuffed bit fell immediately after a byte boundary, it strobed the completed
-  byte on both the stuffed bit and the following data bit. This duplicated a
-  byte, shifted report offsets, and could corrupt the packed axis mapping.
-- The active fix requires `nrzrxct != 6` in the byte-strobe condition as well:
-  `if (ukprdy && nrzrxct != 6 && bitaddr[2:0] == 3'b000)`.
-  Preserve this guard when changing receive logic. Test stuffing at byte
-  boundaries, not just stuffing within a byte. This defect can affect full
-  packets; it does not require CRC bytes to enter the report buffer.
-- A focused Icarus reproduction showed two strobes for one completed byte
-  before the fix and one afterward. A 16-byte stream containing six stuffed
-  bits passed byte-for-byte checks with both FULL_SPEED parameter settings;
-  the original RTL failed at byte 8, duplicating byte 7 (`fc`) instead of
-  receiving byte 8 (`80`). These tests forced internal sample/NRZI signals,
-  bypassing the line filters, clock recovery, and production timing.
-- Host RTL lint passed for both FULL_SPEED settings, and a temporary copy of
-  the IcePi Zero example built through Yosys, nextpnr, and ecppack. Artifacts
-  are in `/tmp/usb_stuff_boundary/`; they are temporary, not committed tests.
-- The board example's added direction latch was repaired by declaring
-  `game_l_r`, `game_r_r`, `game_u_r`, and `game_d_r` (rather than redeclaring
-  the host output wires), resetting them, and sampling on `full_report`.
-  The temporary `|dat[6]` LED checks were replaced by the original signed
-  Y-axis threshold expressions. The user's XInput report mask `16'h02bd`
-  packs original offsets 0/2/3/4/5/7/9 into `dat[0]` through `dat[6]`, so
-  `dat[5]` / `dat[6]` hold left-stick X/Y high bytes.
-- A strobe count alone does not always establish payload length: 16 strobes
-  can represent 16 payload bytes with CRC strobes suppressed at the receive
-  limit, or 14 payload bytes plus two strobed CRC bytes. Consult receive-limit
-  state or capture USB traffic to distinguish these cases. Reaching the
-  host's 16-byte limit also does not prove the device's entire report is only
-  16 bytes long.
-
-## Arduino / SparkFun keyboard profile (2026-10-07)
-
-- The user explicitly requested VID-only recognition for `2341` and `1b4f`,
-  regardless of PID, assuming standard AVR CDC+Keyboard firmware. The shared
-  registered `arduino_keyboard` predicate is gated by `KEYBOARD_SUPPORT` and the
-  default-on `FORCE_ARDUINO_KEYBOARD` parameter and overrides
-  `typ_next=1`, selects IN endpoint 4 (`01 ba`), and chooses mask `01fe`.
-  Enumeration must retain its all-ones mask until connected.
-  It also requires captured configuration bytes `02/00/00` to exclude the
-  standard Caterina bootloader's `02/02/01` layout. This tests the expected
-  CDC association layout; it does not independently establish HID presence.
-- Arduino Keyboard 1.0.7 sends ID 2 plus the ordinary eight-byte key payload.
-  Standard AVR HID advertises `03/00/00`; SET_PROTOCOL only stores a variable
-  and does not strip the report ID. CDC precedes HID, so the fixed 18-byte
-  configuration read captures `02/00/00` from the IAD. The VID override bypasses
-  that classification failure without a configuration scanner or ROM changes.
-- Standard HID is interface 2 / IN endpoint 4 with CDC enabled and no earlier
-  pluggable modules. Current optional HID requests still address interface 0;
-  their STALLs are skipped under the existing policy. Keyboard reports do not
-  require those optional requests to succeed.
-- This assumes Keyboard is the only HID report producer. It is not generic
-  detection for all firmware sharing those VIDs, does not filter report IDs,
-  and does not cover CDC-disabled or rearranged composite layouts.
-- `python3 tb/test_arduino_keyboard.py` checks both VIDs with multiple PIDs,
-  support disabled, descriptor capture/acceptance, endpoint/masks, first and
-  subsequent reports, six keys/modifiers/releases and CRC exclusion, plus a
-  nonmatching boot keyboard control. It bypasses UKP/PHY. Status/recovery tests
-  and lint at both speeds pass; hardware compatibility remains untested.
-  The runner also tests all combinations of keyboard support and force flag,
-  including ordinary boot reports on an Arduino VID with forcing disabled.
-- Current IcePi Zero Makefile (`-abc9`) builds in temporary copies measured
-  packed TRELLIS_COMB sites 812 -> 831 and FFs 347 -> 348; one EBR/PLL retained.
-  Both completed ecppack, final timing estimates 64.71 -> 64.96 MHz at 60 MHz.
-  Artifacts: `/tmp/promicro_vid_profile/`; details: `doc/promicro-keyboard-review.md`.
-- Packing the profile into existing `casez` blocks was measured with the same
-  top/flags: direct VID entries cost 884 packed sites, and a shared predicate
-  added to case selectors cost 866, versus 831 for the selected separate
-  override/conditional-mask arrangement. All used 348 FFs. Keep the selected
-  arrangement for LUT area under this mapping. Both alternatives passed
-  focused keyboard tests; the shared-predicate case form passed all 764 Yosys
-  equivalence points at FULL_SPEED=1.
-- Registering IN/OUT payloads after the Arduino profile still increased area
-  under the current `-abc9` recipe (Yosys 0.69 / nextpnr 0.11.1): combinational
-  831 sites/348 FFs; IN registered 882/350; OUT registered 850/350; both 895/352.
-  All built through ecppack and passed focused keyboard tests. Combined variant
-  lint passed at both speeds. Keep payloads combinational for the measured area
-  target. Artifacts: `/tmp/usb_payload_register_review/`; no formal or hardware
-  equivalence claim for these one-cycle-latency experiments.
-- After adding `FORCE_ARDUINO_KEYBOARD`, a fresh current-source area comparison
-  measured VID-only profile 857 packed sites/348 FFs versus 861/348 when also
-  requiring captured config bytes `02/00/00` (+4 sites). This can reject the
-  standard Caterina CDC interface tuple `02/02/01`, but does not prove HID is
-  present. That initial guard was experimental; the registered version below
-  is now applied. Both builds completed
-  ecppack; artifacts: `/tmp/arduino_descriptor_guard/`.
-- Registering the guarded `arduino_keyboard` predicate saves area: guarded
-  combinational 861 sites/348 FFs versus registered 823/349. Both completed
-  ecppack; final timing 64.35/64.28 MHz. Selected registered version is applied,
-  with no separate reset (it follows cleared descriptor registers next clock).
-  Payloads remain combinational and ROM is unchanged. Focused tests now cover
-  Caterina prefix rejection followed by application prefix/report acceptance
-  on both VIDs; this bypasses PHY and does not validate physical reconnect.
-  Artifacts: `/tmp/arduino_keyboard_register/`.
-- User supplied NicoHood HID-Project 2.8.4 in untracked `hid/` and confirmed
-  using its `Keyboard` API (not BootKeyboard). Its multi-report Keyboard has
-  default ID 2 plus the same eight-byte key payload, using the AVR core HID
-  transport. Current profile matches when CDC is enabled and Keyboard is the
-  only HID producer, with no earlier pluggable modules. No extra RTL change
-  was needed. HID-Project BootKeyboard has no report ID and fails the `01fe`
-  mask; NKRO APIs use bitmaps and are unsupported. See the persistent review.
+- The October 2026 TMK review used a descriptor dump and a local LUFA tree
+  when available. LUFA revision `d6a7df4f78898957fa6d5b63e62015ce763560d4`
+  waited for OUT status after descriptor reads. A mock-endpoint reproduction
+  showed that a new SETUP could abort the stream and then be lost when the
+  old request returned to the control handler. Completing OUT status avoided
+  that reproducer. These older mock tests preceded the current reported TMK
+  combo hardware test.
+- The previous ROM refactor fit its original 1,024-nibble limit at exactly
+  1,024 nibbles. That capacity and the three-boundary SET_ADDRESS wait
+  belonged to the one-port implementation. Temporary artifacts were under
+  `/tmp/tmk_hid_review/` and `/tmp/ukp_rom_refactor/`. Earlier receive-to-ACK
+  measurements of about 4.7 full-speed and 4.3 low-speed bit times covered
+  selected pre-refactor paths only.
+- The focused bit-stuffing reproducer and older board build artifacts were
+  under `/tmp/usb_stuff_boundary/`. Temporary directories may disappear.
+  Source and tracked tests are the persistent reference.
