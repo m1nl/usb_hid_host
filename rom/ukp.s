@@ -105,6 +105,7 @@ enumerate:
 ; (instead of saving these permanently, we save them one at a time to reg 4, then load and compare.)
     
 ; Figure out the HID type, if any
+.classify:
     save 4 6               ; interface class
 	settype 0x0 ; clear the type to start with
 	load 4
@@ -200,10 +201,12 @@ wait_set_address:
     bnak wait_set_address
     call sendack
 
-; SET_ADDRESS recovery: the first wait may cover only a partial frame.
-; Together with SET_CONFIGURATION's wait below, cross three frame boundaries
-; to allow at least 2ms after the status ACK, maintaining SOF/keep-alive traffic.
+; SET_ADDRESS recovery: the two-port scheduler ticks every 0.5ms.
+; Cross five timer boundaries including SET_CONFIGURATION's wait below.
+; The first wait may be partial, leaving at least 2ms after the status ACK.
 address_recovery:
+    call frame
+    call frame
     call frame
     call frame
 

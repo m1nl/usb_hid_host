@@ -116,6 +116,8 @@ Address  Code    Source
 ; (instead of saving these permanently, we save them one at a time to reg 4, then load and compare.)
 
 ; Figure out the HID type, if any
+0070    
+0070              .classify:
 0070    0c 4 6        save 4 6               ; interface class
 0073    31 00     	settype 0x0 ; clear the type to start with
 0075    0f 4      	load 4
@@ -220,46 +222,48 @@ Address  Code    Source
 0116    29 22 (110)      bnak wait_set_address
 0118    08 95 (4a8)      call sendack
 
-; SET_ADDRESS recovery: the first wait may cover only a partial frame.
-; Together with SET_CONFIGURATION's wait below, cross three frame boundaries
-; to allow at least 2ms after the status ACK, maintaining SOF/keep-alive traffic.
+; SET_ADDRESS recovery: the two-port scheduler ticks every 0.5ms.
+; Cross five timer boundaries including SET_CONFIGURATION's wait below.
+; The first wait may be partial, leaving at least 2ms after the status ACK.
 011a    0 0 0 0 0 0 
 0120              address_recovery:
 0120    08 96 (4b0)      call frame
 0122    08 96 (4b0)      call frame
+0124    08 96 (4b0)      call frame
+0126    08 96 (4b0)      call frame
 
 ; SET_CONFIGURATION (1, 1)
-0124    08 a8 (540)      call setup_frame10
-0126    08 52 (290)      call set_config
+0128    08 a8 (540)      call setup_frame10
+012a    08 52 (290)      call set_config
 
 ; IN(1,0), ACK()
-0128    01 40         ldi 64
-012a    08 9d (4e8)      call control_in10
-012c    39 3f (1f8)      bstall connerr        ; mandatory configuration request
+012c    01 40         ldi 64
+012e    08 9d (4e8)      call control_in10
+0130    39 3f (1f8)      bstall connerr        ; mandatory configuration request
 
 ; skip HID initialization for Xbox 360-compatbile controllers
-012e    0f 5          load 5
-0130    21 07         sub 0x7 ; gamepad with xinput?
-0132    59 30 (180)      bz xinput_init
+0132    0f 5          load 5
+0134    21 07         sub 0x7 ; gamepad with xinput?
+0136    59 30 (180)      bz xinput_init
 
 ; SET_IDLE (1, 0)
-0134    08 a8 (540)      call setup_frame10
-0136    08 56 (2b0)      call set_idle
+0138    08 a8 (540)      call setup_frame10
+013a    08 56 (2b0)      call set_idle
 
 ; IN(1,0), ACK()
-0138    01 40         ldi 64
-013a    08 9d (4e8)      call control_in10
+013c    01 40         ldi 64
+013e    08 9d (4e8)      call control_in10
 
 
 ; Read the first nine report-descriptor bytes; contents remain unused.
 ; GET_DESCRIPTOR (HID, 1, 0)
-013c    08 a8 (540)      call setup_frame10
-013e    08 5e (2f0)      call get_hid_report
-0140    01 48         ldi 72                ; receive 9 bytes of data from device
-0142    02            start                 ; mark start of read transaction
+0140    08 a8 (540)      call setup_frame10
+0142    08 5e (2f0)      call get_hid_report
+0144    01 48         ldi 72                ; receive 9 bytes of data from device
+0146    02            start                 ; mark start of read transaction
 ;
 ; IN(1,0), ACK() - read but ignore contents
-0143    0 0 0 0 0 
+0147    0 
 0148              read_get_hid_report:
 0148    08 9d (4e8)      call control_in10
 014a    39 2a (150)      bstall get_hid_report_ready
