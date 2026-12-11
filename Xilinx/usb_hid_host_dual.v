@@ -21,8 +21,8 @@
 module usb_hid_host_dual #(
   parameter FULL_SPEED = 1,
   parameter MOUSE_SUPPORT = 0,
-  parameter DEBUG = 1,  // debug usb_hid_host instance (0 - off, 1 - instance 0, 2 - instance 2)
-  parameter DEBUG_MODE = 0,  // debug mode (0 - HID report, 1 - HID registers, 2 - UKP state machine)
+  parameter DEBUG = 1,  // 0: off, 1: port 0, 2: port 1
+  parameter DEBUG_MODE = 0,  // 0: HID reports, 1: connection status, 2: USB line transitions
   parameter XINPUT_SWAP_AB_XY = 1
 ) (
   input wire clk,
@@ -30,9 +30,11 @@ module usb_hid_host_dual #(
 
   input wire usb_clk,
 
-  input  wire [1:0] usb_dm_i, usb_dp_i,  // USB D- and D+
-  output wire [1:0] usb_dm_o, usb_dp_o,  // USB D- and D+
-  output wire [1:0] usb_oe,              // USB OE
+  input  wire [1:0] usb_dm_i,
+  input  wire [1:0] usb_dp_i,
+  output wire [1:0] usb_dm_o,
+  output wire [1:0] usb_dp_o,
+  output wire [1:0] usb_oe,
 
   output wire connerr_0,
   output wire connerr_1,
@@ -59,17 +61,17 @@ module usb_hid_host_dual #(
   output wire game_sel_1,
   output wire game_sta_1,
 
-  output wire       key_report,
-  output wire [7:0] key_modifiers,
-  output wire [7:0] key_0,
-  output wire [7:0] key_1,
-  output wire [7:0] key_2,
-  output wire [7:0] key_3,
+  output reg        key_report,
+  output reg  [7:0] key_modifiers,
+  output reg  [7:0] key_0,
+  output reg  [7:0] key_1,
+  output reg  [7:0] key_2,
+  output reg  [7:0] key_3,
 
-  output wire              mouse_report,
-  output wire        [2:0] mouse_btn,
-  output wire signed [7:0] mouse_dx,
-  output wire signed [7:0] mouse_dy,
+  output reg               mouse_report,
+  output reg         [2:0] mouse_btn,
+  output reg  signed [7:0] mouse_dx,
+  output reg  signed [7:0] mouse_dy,
 
   output wire        hid_debug_valid,
   output wire [63:0] hid_debug
@@ -83,286 +85,181 @@ util_reset_sync util_reset_sync_0 (
   .out(usb_reset)
 );
 
-wire game_l_i [0:1];
-wire game_r_i [0:1];
-wire game_u_i [0:1];
-wire game_d_i [0:1];
-wire game_a_i [0:1];
-wire game_b_i [0:1];
-wire game_x_i [0:1];
-wire game_y_i [0:1];
-wire game_sel_i [0:1];
-wire game_sta_i [0:1];
-
-wire [7:0] key_modifiers_i [0:1];
-wire [7:0] key_0_i [0:1];
-wire [7:0] key_1_i [0:1];
-wire [7:0] key_2_i [0:1];
-wire [7:0] key_3_i [0:1];
-
-wire [2:0] mouse_btn_i [0:1];
-wire [7:0] mouse_dx_i [0:1];
-wire [7:0] mouse_dy_i [0:1];
-
-wire        hid_debug_valid_i [0:1];
-wire [63:0] hid_debug_i [0:1];
-wire [63:0] hid_regs_i  [0:1];
-wire [1:0]  typ_i       [0:1];
-
-wire [9:0] rom_addr_i [0:1];
-wire [3:0] rom_dout_i [0:1];
-wire       rom_en_i   [0:1];
-
-wire connerr_i     [0:1];
-wire full_report_i [0:1];
-wire busy_i        [0:1];
+wire [1:0] connerr;
+wire [1:0] port_connected;
+wire [1:0] typ;
+wire full_report;
+wire report_port;
+wire [63:0] hid_report;
+wire [1:0] game_l, game_r, game_u, game_d;
+wire [1:0] game_a, game_b, game_x, game_y, game_sel, game_sta;
+wire [7:0] key_modifiers_usb, key_0_usb, key_1_usb, key_2_usb, key_3_usb;
+wire [2:0] mouse_btn_usb;
+wire signed [7:0] mouse_dx_usb, mouse_dy_usb;
 
 usb_hid_host #(
+  .PORTS(2),
   .FULL_SPEED(FULL_SPEED),
+  .MOUSE_SUPPORT(MOUSE_SUPPORT),
   .XINPUT_SWAP_AB_XY(XINPUT_SWAP_AB_XY)
-) usb_hid_host_0 (
+) host (
   .clk(usb_clk),
   .reset(usb_reset),
-  .cs(1),
-  .usb_dm_i(usb_dm_i[0]),
-  .usb_dp_i(usb_dp_i[0]),
-  .usb_dm_o(usb_dm_o[0]),
-  .usb_dp_o(usb_dp_o[0]),
-  .usb_oe(usb_oe[0]),
-  .typ(typ_i[0]),
-  .rom_addr(rom_addr_i[0]),
-  .rom_dout(rom_dout_i[0]),
-  .rom_en(rom_en_i[0]),
-  .connerr(connerr_i[0]),
-  .busy(busy_i[0]),
-  .full_report(full_report_i[0]),
-  .dbg_hid_report(hid_debug_i[0]),
-  .dbg_hid_regs(hid_regs_i[0]),
-  .game_l(game_l_i[0]),
-  .game_r(game_r_i[0]),
-  .game_u(game_u_i[0]),
-  .game_d(game_d_i[0]),
-  .game_a(game_a_i[0]),
-  .game_b(game_b_i[0]),
-  .game_x(game_x_i[0]),
-  .game_y(game_y_i[0]),
-  .game_sel(game_sel_i[0]),
-  .game_sta(game_sta_i[0]),
-  .key_modifiers(key_modifiers_i[0]),
-  .key_3(key_3_i[0]),
-  .key_2(key_2_i[0]),
-  .key_1(key_1_i[0]),
-  .key_0(key_0_i[0]),
-  .mouse_btn(mouse_btn_i[0]),
-  .mouse_dx(mouse_dx_i[0]),
-  .mouse_dy(mouse_dy_i[0])
+  .usb_dm_i(usb_dm_i),
+  .usb_dp_i(usb_dp_i),
+  .usb_dm_o(usb_dm_o),
+  .usb_dp_o(usb_dp_o),
+  .usb_oe(usb_oe),
+  .connerr(connerr),
+  .port_connected(port_connected),
+  .typ(typ),
+  .full_report(full_report),
+  .report_port(report_port),
+  .dbg_hid_report(hid_report),
+  .game_l(game_l),
+  .game_r(game_r),
+  .game_u(game_u),
+  .game_d(game_d),
+  .game_a(game_a),
+  .game_b(game_b),
+  .game_x(game_x),
+  .game_y(game_y),
+  .game_sel(game_sel),
+  .game_sta(game_sta),
+  .game_extra(),
+  .key_modifiers(key_modifiers_usb),
+  .key_0(key_0_usb),
+  .key_1(key_1_usb),
+  .key_2(key_2_usb),
+  .key_3(key_3_usb),
+  .key_4(),
+  .key_5(),
+  .mouse_btn(mouse_btn_usb),
+  .mouse_dx(mouse_dx_usb),
+  .mouse_dy(mouse_dy_usb),
+  .rom_b_addr(11'b0),
+  .rom_b_din(8'b0),
+  .rom_b_dout(),
+  .rom_b_en(1'b0),
+  .rom_b_we(1'b0)
 );
 
-usb_hid_host #(
-  .FULL_SPEED(FULL_SPEED),
-  .XINPUT_SWAP_AB_XY(XINPUT_SWAP_AB_XY)
-) usb_hid_host_1 (
-  .clk(usb_clk),
-  .reset(usb_reset),
-  .cs(1),
-  .usb_dm_i(usb_dm_i[1]),
-  .usb_dp_i(usb_dp_i[1]),
-  .usb_dm_o(usb_dm_o[1]),
-  .usb_dp_o(usb_dp_o[1]),
-  .usb_oe(usb_oe[1]),
-  .typ(typ_i[1]),
-  .rom_addr(rom_addr_i[1]),
-  .rom_dout(rom_dout_i[1]),
-  .rom_en(rom_en_i[1]),
-  .connerr(connerr_i[1]),
-  .busy(busy_i[1]),
-  .full_report(full_report_i[1]),
-  .dbg_hid_report(hid_debug_i[1]),
-  .dbg_hid_regs(hid_regs_i[1]),
-  .game_l(game_l_i[1]),
-  .game_r(game_r_i[1]),
-  .game_u(game_u_i[1]),
-  .game_d(game_d_i[1]),
-  .game_a(game_a_i[1]),
-  .game_b(game_b_i[1]),
-  .game_x(game_x_i[1]),
-  .game_y(game_y_i[1]),
-  .game_sel(game_sel_i[1]),
-  .game_sta(game_sta_i[1]),
-  .key_modifiers(key_modifiers_i[1]),
-  .key_3(key_3_i[1]),
-  .key_2(key_2_i[1]),
-  .key_1(key_1_i[1]),
-  .key_0(key_0_i[1]),
-  .mouse_btn(mouse_btn_i[1]),
-  .mouse_dx(mouse_dx_i[1]),
-  .mouse_dy(mouse_dy_i[1])
-);
+wire [1:0] connerr_clk;
+assign {connerr_1, connerr_0} = connerr_clk;
 
-usb_hid_host_dual_rom usb_hid_host_dual_rom_0 (
-  .clk(usb_clk),
-  .ena(rom_en_i[0]),
-  .addra(rom_addr_i[0]),
-  .douta(rom_dout_i[0]),
-  .enb(rom_en_i[1]),
-  .addrb(rom_addr_i[1]),
-  .doutb(rom_dout_i[1])
-);
-
-xpm_cdc_pulse xpm_cdc_pulse_0 (
-  .src_clk(usb_clk),
-  .src_rst(usb_reset),
-  .dest_clk(clk),
-  .dest_rst(reset),
-  .src_pulse(connerr_i[0]),
-  .dest_pulse(connerr_0)
-);
-
-xpm_cdc_pulse xpm_cdc_pulse_1 (
-  .src_clk(usb_clk),
-  .src_rst(usb_reset),
-  .dest_clk(clk),
-  .dest_rst(reset),
-  .src_pulse(connerr_i[1]),
-  .dest_pulse(connerr_1)
-);
-
-xpm_cdc_array_single #(
-  .WIDTH(10)
-) xpm_cdc_array_single_1 (
-  .src_clk(usb_clk),
-  .dest_clk(clk),
-  .src_in({game_l_i[0], game_r_i[0], game_u_i[0], game_d_i[0], game_a_i[0], game_b_i[0], game_x_i[0], game_y_i[0],
-    game_sel_i[0], game_sta_i[0]}),
-  .dest_out({game_l_0, game_r_0, game_u_0, game_d_0, game_a_0, game_b_0, game_x_0, game_y_0, game_sel_0, game_sta_0})
-);
-
-xpm_cdc_array_single #(
-  .WIDTH(10)
-) xpm_cdc_array_single_2 (
-  .src_clk(usb_clk),
-  .dest_clk(clk),
-  .src_in({game_l_i[1], game_r_i[1], game_u_i[1], game_d_i[1], game_a_i[1], game_b_i[1], game_x_i[1], game_y_i[1],
-    game_sel_i[1], game_sta_i[1]}),
-  .dest_out({game_l_1, game_r_1, game_u_1, game_d_1, game_a_1, game_b_1, game_x_1, game_y_1, game_sel_1, game_sta_1})
-);
-
-wire key_device_num;
-
-assign key_device_num = typ_i[0] == 1 ? 0 :
-                        typ_i[1] == 1 ? 1 : 0;
-
-wire key_report_src_rcv;
-reg key_report_src_send;
-
-reg full_key_report_strobe = 1;
-
-always @(posedge usb_clk)
-  if (usb_reset) begin
-    key_report_src_send <= 0;
-    full_key_report_strobe <= 1;
-  end else if (full_report_i[key_device_num]) begin
-    full_key_report_strobe <= 1;
-  end else if (!key_report_src_send && !key_report_src_rcv) begin
-    key_report_src_send <= full_key_report_strobe;
-    full_key_report_strobe <= 0;
-  end else if (key_report_src_rcv)
-    key_report_src_send <= 0;
-
-xpm_cdc_handshake #(
-  .DEST_EXT_HSK(0),
-  .WIDTH(40)
-) xpm_cdc_handshake_0 (
-  .src_clk(usb_clk),
-  .src_in({key_modifiers_i[key_device_num], key_0_i[key_device_num],
-    key_1_i[key_device_num], key_2_i[key_device_num], key_3_i[key_device_num]}),
-  .src_send(key_report_src_send),
-  .src_rcv(key_report_src_rcv),
-  .dest_clk(clk),
-  .dest_out({key_modifiers, key_0, key_1, key_2, key_3}),
-  .dest_req(key_report)
-);
-
+genvar port_index;
 generate
-  if (MOUSE_SUPPORT) begin
-    wire mouse_device_num;
-
-    assign mouse_device_num = typ_i[0] == 2 ? 0 :
-                              typ_i[1] == 2 ? 1 : 0;
-
-    wire mouse_report_src_rcv;
-    reg mouse_report_src_send;
-
-    reg full_mouse_report_strobe = 1;
-
-    always @(posedge usb_clk)
-      if (usb_reset) begin
-        mouse_report_src_send <= 0;
-        full_mouse_report_strobe <= 1;
-      end else if (full_report_i[mouse_device_num]) begin
-        full_mouse_report_strobe <= 1;
-      end else if (!mouse_report_src_send && !mouse_report_src_rcv) begin
-        mouse_report_src_send <= full_mouse_report_strobe;
-        full_mouse_report_strobe <= 0;
-      end else if (mouse_report_src_rcv)
-        mouse_report_src_send <= 0;
-
-    xpm_cdc_handshake #(
-      .DEST_EXT_HSK(0),
-      .WIDTH(19)
-    ) xpm_cdc_handshake_1 (
+  for (port_index = 0; port_index < 2; port_index = port_index + 1) begin : connerr_cdc
+    xpm_cdc_pulse #(
+      .RST_USED(1)
+    ) pulse (
       .src_clk(usb_clk),
-      .src_in({mouse_btn_i[mouse_device_num], mouse_dx_i[mouse_device_num],
-        mouse_dy_i[mouse_device_num]}),
-      .src_send(mouse_report_src_send),
-      .src_rcv(mouse_report_src_rcv),
+      .src_rst(usb_reset),
       .dest_clk(clk),
-      .dest_out({mouse_btn, mouse_dx, mouse_dy}),
-      .dest_req(mouse_report)
+      .dest_rst(reset),
+      .src_pulse(connerr[port_index]),
+      .dest_pulse(connerr_clk[port_index])
     );
-
-  end else begin
-
-    assign mouse_report = 0;
-    assign mouse_btn = 3'b0;
-    assign mouse_dx = 8'b0;
-    assign mouse_dy = 8'b0;
   end
 endgenerate
 
+xpm_cdc_array_single #(
+  .WIDTH(20)
+) gamepad_cdc (
+  .src_clk(usb_clk),
+  .dest_clk(clk),
+  .src_in({game_l, game_r, game_u, game_d, game_a, game_b, game_x, game_y, game_sel, game_sta}),
+  .dest_out({game_l_1, game_l_0, game_r_1, game_r_0, game_u_1, game_u_0, game_d_1, game_d_0,
+    game_a_1, game_a_0, game_b_1, game_b_0, game_x_1, game_x_0, game_y_1, game_y_0,
+    game_sel_1, game_sel_0, game_sta_1, game_sta_0})
+);
+
+// Queue complete keyboard and mouse events together to keep payloads coherent
+// across the clock boundary. The leading bit identifies the report format.
+wire report_is_mouse = MOUSE_SUPPORT && typ == 2'd2;
+wire [39:0] keyboard_payload = {key_modifiers_usb, key_0_usb, key_1_usb, key_2_usb, key_3_usb};
+wire [18:0] mouse_payload = {mouse_btn_usb, mouse_dx_usb, mouse_dy_usb};
+wire [40:0] report_in = {report_is_mouse, report_is_mouse ? {21'b0, mouse_payload} : keyboard_payload};
+wire [40:0] report_out;
+wire report_full, report_empty, report_wr_busy, report_rd_busy;
+reg initial_report;
+wire report_wr = full_report && (typ == 2'd1 || report_is_mouse) &&
+                 !report_full && !report_wr_busy && !usb_reset;
+wire report_rd = !report_empty && !report_rd_busy && !reset && !initial_report && !key_report && !mouse_report;
+
+xpm_fifo_async #(
+  .RELATED_CLOCKS(0),
+  .FIFO_WRITE_DEPTH(16),
+  .WRITE_DATA_WIDTH(41),
+  .READ_DATA_WIDTH(41),
+  .READ_MODE("fwft"),
+  .FIFO_READ_LATENCY(0),
+  .USE_ADV_FEATURES("0000")
+) report_fifo (
+  .rst(usb_reset),
+  .wr_clk(usb_clk),
+  .rd_clk(clk),
+  .wr_en(report_wr),
+  .rd_en(report_rd),
+  .din(report_in),
+  .dout(report_out),
+  .wr_rst_busy(report_wr_busy),
+  .rd_rst_busy(report_rd_busy),
+  .full(report_full),
+  .empty(report_empty),
+  .sleep(1'b0),
+  .injectsbiterr(1'b0),
+  .injectdbiterr(1'b0)
+);
+
+// Retain the initial clear report for consumers of the legacy interface.
+always @(posedge clk) begin
+  if (reset) begin
+    initial_report <= 1'b1;
+    key_report <= 1'b0;
+    mouse_report <= 1'b0;
+    {key_modifiers, key_0, key_1, key_2, key_3} <= 40'b0;
+    {mouse_btn, mouse_dx, mouse_dy} <= 19'b0;
+  end else begin
+    initial_report <= 1'b0;
+    key_report <= initial_report || (report_rd && !report_out[40]);
+    mouse_report <= MOUSE_SUPPORT && (initial_report || (report_rd && report_out[40]));
+    if (report_rd && !report_out[40])
+      {key_modifiers, key_0, key_1, key_2, key_3} <= report_out[39:0];
+    if (MOUSE_SUPPORT && report_rd && report_out[40])
+      {mouse_btn, mouse_dx, mouse_dy} <= report_out[18:0];
+  end
+end
+
 generate
-  if (DEBUG) begin
-    localparam DEBUG_INSTANCE = DEBUG - 1;
+  if (DEBUG == 1 || DEBUG == 2) begin : debug
+    localparam DEBUG_PORT = DEBUG == 2;
+    wire [63:0] debug_data;
+    wire debug_sample;
 
-    wire [63:0] hid_debug_fifo_wr_data;
+    if (DEBUG_MODE == 0) begin : reports
+      assign debug_data = hid_report;
+      assign debug_sample = full_report && report_port == DEBUG_PORT && port_connected[DEBUG_PORT];
+    end else if (DEBUG_MODE == 1) begin : status
+      wire [1:0] port_status = {port_connected[DEBUG_PORT], connerr[DEBUG_PORT]};
+      reg [1:0] previous_status;
+      always @(posedge usb_clk)
+        previous_status <= usb_reset ? 2'b0 : port_status;
 
-    reg hid_debug_fifo_wr_data_valid;
+      assign debug_data = {60'b0, port_connected, connerr};
+      assign debug_sample = port_status != previous_status;
+    end else begin : lines
+      wire [4:0] port_lines = {usb_dm_i[DEBUG_PORT], usb_dp_i[DEBUG_PORT], usb_dm_o[DEBUG_PORT],
+        usb_dp_o[DEBUG_PORT], usb_oe[DEBUG_PORT]};
+      reg [4:0] previous_lines;
+      always @(posedge usb_clk)
+        previous_lines <= port_lines;
 
-    if (DEBUG_MODE == 0) begin
-      assign hid_debug_fifo_wr_data = hid_debug_i[DEBUG_INSTANCE];
-    end else if (DEBUG_MODE == 1) begin
-      assign hid_debug_fifo_wr_data = hid_regs_i[DEBUG_INSTANCE];
-    end else begin
-      assign hid_debug_fifo_wr_data = {6'b0, rom_addr_i[DEBUG_INSTANCE], rom_dout_i[DEBUG_INSTANCE], 4'b0, 8'b0, 6'b0,
-        typ_i[DEBUG_INSTANCE], usb_dm_i, 2'b0, usb_dp_i, 2'b0, usb_dm_o, 2'b0, usb_dp_o, 2'b0, 6'b0, usb_oe};
+      assign debug_data = {38'b0, typ, usb_dm_i, 2'b0, usb_dp_i, 2'b0, usb_dm_o, 2'b0, usb_dp_o, 8'b0, usb_oe};
+      assign debug_sample = port_lines != previous_lines;
     end
 
-    always @(*)
-      hid_debug_fifo_wr_data_valid = busy_i[DEBUG_INSTANCE];
-
-    // hid_debug_fifo
-
-    wire hid_debug_fifo_full, hid_debug_fifo_empty;
-    wire hid_debug_fifo_wr_rst_busy, hid_debug_fifo_rd_rst_busy;
-
-    wire hid_debug_fifo_wr_en_i, hid_debug_fifo_rd_en_i;
-
-    assign hid_debug_fifo_wr_en_i =
-      !hid_debug_fifo_full && hid_debug_fifo_wr_data_valid && !hid_debug_fifo_wr_rst_busy &&
-      !usb_reset;
-
-    assign hid_debug_fifo_rd_en_i =
-      !hid_debug_fifo_empty && !hid_debug_fifo_rd_rst_busy && !reset;
+    wire debug_full, debug_empty, debug_wr_busy, debug_rd_busy;
 
     xpm_fifo_async #(
       .RELATED_CLOCKS(0),
@@ -370,25 +267,26 @@ generate
       .WRITE_DATA_WIDTH(64),
       .READ_DATA_WIDTH(64),
       .USE_ADV_FEATURES("1000")
-    ) xpm_fifo_async_0 (
+    ) debug_fifo (
       .rst(usb_reset),
       .wr_clk(usb_clk),
       .rd_clk(clk),
-      .wr_en(hid_debug_fifo_wr_en_i),
-      .rd_en(hid_debug_fifo_rd_en_i),
-      .din(hid_debug_fifo_wr_data),
+      .wr_en(debug_sample && !debug_full && !debug_wr_busy && !usb_reset),
+      .rd_en(!debug_empty && !debug_rd_busy && !reset),
+      .din(debug_data),
       .dout(hid_debug),
       .data_valid(hid_debug_valid),
-      .wr_rst_busy(hid_debug_fifo_wr_rst_busy),
-      .rd_rst_busy(hid_debug_fifo_rd_rst_busy),
-      .full(hid_debug_fifo_full),
-      .empty(hid_debug_fifo_empty)
+      .wr_rst_busy(debug_wr_busy),
+      .rd_rst_busy(debug_rd_busy),
+      .full(debug_full),
+      .empty(debug_empty),
+      .sleep(1'b0),
+      .injectsbiterr(1'b0),
+      .injectdbiterr(1'b0)
     );
-
-  end else begin
-
+  end else begin : no_debug
     assign hid_debug = 64'b0;
-    assign hid_debug_valid = 0;
+    assign hid_debug_valid = 1'b0;
   end
 endgenerate
 
