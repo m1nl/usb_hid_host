@@ -22,20 +22,20 @@ cstart:
     hiz
 
 ; ---- set interrupt transfer interval
-	call getpollinterval	
+	call getpollinterval
 
 cstart2:
 	nextport
     wait
 
-    bc connected 
+    bc connected
 
 -- disconnected:
 	settype 0
 	setconnect 0           ; disconnected, reset watchdog
     be cstart
 ; ---- wait 200ms after device attached
-	
+
     ldi 200
 .disconnectedwait:
     call waitwithkeepalive
@@ -55,9 +55,9 @@ doresetwithkeepalive:
 	call waitwithkeepalive
 	dec
 	bnz .resetloop1
-	
+
 	hiz
-	
+
 	ldi 40
 .resetloop2:
 	wait
@@ -65,7 +65,7 @@ doresetwithkeepalive:
 	dec
 	bnz .resetloop2
 	ret
-	
+
 waitwithkeepalive:
 	nextport
 	wait
@@ -103,7 +103,7 @@ enumerate:
 ;    save 5 7               ; interface sub-class
 ;    save 6 0               ; interface protocol
 ; (instead of saving these permanently, we save them one at a time to reg 4, then load and compare.)
-    
+
 ; Figure out the HID type, if any
 .classify:
     save 4 6               ; interface class
@@ -145,7 +145,7 @@ enumerate:
 	bnz .mouse
 	settype 0x01 ; regular keyboard
 	bjmp .continue
-	
+
 .mouse:
 	settype 0x02 ; mouse
 	bjmp .continue
@@ -153,7 +153,7 @@ enumerate:
 .gamepad:
 	settype 0x03 ; regular gamepad
 	bjmp .continue
-	
+
 .typearduino:
 ; Detect the standard CDC + Keyboard layout for Arduino and SparkFun VIDs.
 	load 4
@@ -169,17 +169,17 @@ enumerate:
 	bnz .continue
 	settype 0x05	; Arduino | Keyboard
 	bjmp .continue
-	
+
 .typearduino2:
 	load 1
 	sub 0x1b
 	bnz	.continue
 	load 0
 	sub 0x4f
-	bnz .continue	
+	bnz .continue
 	settype 0x05	; Arduino | Keyboard
 
-.continue:    
+.continue:
     call status_read00    ; complete control read before the next reset/request
 ; if the device is unsupported or DFU, go to start to make it timeout
     load 5
@@ -592,7 +592,7 @@ out1x:
 	load 2
 	sub 0x1c
 	bnz out1x_not8bitdo
-	
+
 out1xis8bitdo:
     outb 0x80             ; SYNC
     outb 0xe1             ; PID=OUT
@@ -658,7 +658,7 @@ in1x:
 	load 2
 	sub 0x1c
 	bnz in1x_not8bitdo
-	
+
 in1x_addr1_endp4:
     ldi 4
     bjmp in1x_selected
@@ -669,7 +669,7 @@ in1x_not301c:
 	load 2
 	sub 0x0a
 	bz	in1x_addr1_endp4
-	    
+
 in1x_not8bitdo:
 ;    default: begin
 ;      in_payload[0] = arduino_keyboard ? 8'h01 : 8'h81;  // IN endpoint 4 or default 1
@@ -693,12 +693,12 @@ in1x_not8bitdo:
 	load 2
 	sub 0xdb
 	bnz .nottmkadb
-	
+
 	load 5
 	settype 6
 	sub 1
 	bz .in12	          ; If we did keyboard last time, fetch mouse event from endpont 2...
-	
+
 	settype 1
 	bjmp .in11            ; ...otherwise fetch keyboard event from endpont 1.
 
@@ -717,7 +717,7 @@ in1x_not8bitdo:
 	sub 0xd4
 	bnz .in11
 
-	
+
 	load 5
 	settype 2
 	bz .in12	          ; Currently presenting as unsupported consumer control device? Switch to mouse and get event from endpont 2
@@ -725,9 +725,9 @@ in1x_not8bitdo:
 	settype 1
 	sub 1
 	bnz .in11             ; If previous event wasn't mouse or keyboard do keyboard next, fetch from endpont 1
-	
+
 	; Otherwise, currently presenting as keyboard, do consumer control device (mute/vol keys) and fetch from endpoint 3.
-	settype 0 ; We don't know how to parse this but keyboard locks up if we don't fetch them - so ignore. 
+	settype 0 ; We don't know how to parse this but keyboard locks up if we don't fetch them - so ignore.
 .in13:
     ldi 3
     bjmp in1x_selected
@@ -768,7 +768,7 @@ sof:
     outb 0x10
 keep_alive:
     out4 0x03             ; low-speed keep-alive
-    hiz    
+    hiz
     ret
 
 sof2:
@@ -850,7 +850,7 @@ getpollinterval:
     load 5
     sub 4
     bz .polltwoframes
-	
+
 ;    {2'b01, 1'b1, 1'b0, 16'hzzzz, 16'hzzzz}: begin
 ;      polling_interval <= 4'd1;   // 1ms for full-speed keyboard
 
@@ -865,7 +865,7 @@ getpollinterval:
 	sub 1
 	bnz .pollnotmouse
 .polltwoframes:
-	ldi 2 
+	ldi 2
 	ret
 .pollnotmouse:
 ;    {2'b11, 1'b1, 1'bz, 16'h2dc8, 16'hzzzz}: begin
@@ -892,7 +892,7 @@ getpollinterval:
 	bnz .polldefault
 	ldi 4
 	ret
-	
+
 .polldefault:
 ;      polling_interval <= 4'd8;   // 8ms by default
 	ldi 8
