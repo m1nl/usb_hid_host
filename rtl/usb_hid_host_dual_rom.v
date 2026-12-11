@@ -9,6 +9,7 @@ module usb_hid_host_dual_rom #(
   output reg   [7:0] douta,
   input  wire        ena,
 
+  input  wire        clkb,
   input  wire [10:0] addrb,
   output reg   [7:0] doutb,
   input  wire        enb,
@@ -26,7 +27,7 @@ always @(posedge clk)
   if (ena)
     douta <= mem[addra];
 
-always @(posedge clk)
+always @(posedge clkb)
   if (enb) begin
     if (web)
       mem[addrb] <= dinb;

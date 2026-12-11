@@ -80,6 +80,16 @@ module port_metadata_tb;
     @(negedge clk);
   endtask
 
+  task save_config(input reg [2:0] address, input reg [7:0] value);
+    force dut.addra = address;
+    force dut.save_w = value;
+    force dut.save = 1'b1;
+    @(negedge clk);
+    release dut.save;
+    release dut.addra;
+    release dut.save_w;
+  endtask
+
   initial begin
     force dut.rom_addr = 0;
     force dut.rom_en = 1;
@@ -125,9 +135,17 @@ module port_metadata_tb;
     if ({key_0, mouse_btn} !== {8'd4, 3'd0}) $fatal(1, "Mouse unplug altered the other port's keyboard");
     @(negedge clk);
 
-    connected = 2'b11;
+    connected     = 2'b11;
+    selected_port = 0;
+    save_config(5, 3);
+    save_config(6, 8'hbd);
+    save_config(7, 8'h02);
+    selected_port = 1;
+    save_config(5, 1);
+    save_config(6, 8'h02);
+    save_config(7, 8'h03);
     send_report(0, 3'd7, 80'h00_00_00_00_01_01_13_01_00_00, 10);
-    send_report(1, 3'd7, 80'h00_00_00_00_01_01_23_01_00_00, 10);
+    send_report(1, 3'd3, 80'h03_c2_00_00_00_00_00_00_0f_00, 10);
     if ({port_connected, game_a, game_b, game_extra} !== {2'b11, 2'b01, 2'b10, 8'hff})
       $fatal(1, "Gamepad states were not independent");
 

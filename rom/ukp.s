@@ -167,8 +167,7 @@ enumerate:
 	load 0
 	sub 0x41
 	bnz .continue
-	settype 0x05	; Arduino | Keyboard
-	bjmp .continue
+	bjmp .arduino_keyboard
 
 .typearduino2:
 	load 1
@@ -177,7 +176,12 @@ enumerate:
 	load 0
 	sub 0x4f
 	bnz .continue
-	settype 0x05	; Arduino | Keyboard
+.arduino_keyboard:
+    settype 0x05
+    ldi 0xfe
+    save 6 0
+    ldi 0x01
+    save 7 0
 
 .continue:
     call status_read00    ; complete control read before the next reset/request
@@ -218,6 +222,7 @@ address_recovery:
     ldi 64
     call control_in10
     bstall connerr        ; mandatory configuration request
+    call configure_gamepad
 
 ; skip HID initialization for Xbox 360-compatbile controllers
     load 5
@@ -929,6 +934,74 @@ legacy_tmk:
     load 3
     sub 0x0a
 .legacy_checked:
+    ret
+
+; SAVE 5 selects the decoder. SAVE 6 and 7 supply the low and high mask bytes.
+configure_gamepad:
+    load 5
+    sub 7
+    bz .map_xinput
+    load 5
+    sub 3
+    bnz .map_done
+
+    load 1
+    sub 0x2d
+    bnz .map_check_speedlink
+    load 0
+    sub 0xc8
+    bnz .map_generic
+    load 3
+    sub 0x90
+    bnz .map_8bitdo
+    load 2
+    sub 0x20
+    bnz .map_8bitdo
+    ldi 1
+    save 5 0
+    ldi 0x02
+    save 6 0
+    ldi 0x03
+    save 7 0
+    ret
+
+.map_check_speedlink:
+    load 1
+    sub 0x07
+    bnz .map_generic
+    load 0
+    sub 0x38
+    bnz .map_generic
+    load 3
+    sub 0x22
+    bnz .map_generic
+    load 2
+    sub 0x17
+    bnz .map_generic
+    ldi 4
+    bjmp .map_standard_mask
+
+.map_8bitdo:
+    ldi 2
+    bjmp .map_standard_mask
+.map_generic:
+    ldi 0
+.map_standard_mask:
+    save 5 0
+    ldi 0xff
+    save 6 0
+    ldi 0
+    save 7 0
+    ret
+
+.map_xinput:
+    ldi 3
+    save 5 0
+    ldi 0xbd
+    save 6 0
+    ldi 0x02
+    save 7 0
+.map_done:
     ret
 
 prgend:

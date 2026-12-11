@@ -77,12 +77,13 @@ module usb_hid_host #(
   // debug
   output wire [63:0] dbg_hid_report,  // last HID report
 
-  // Synchronous microcode update port (DUAL_ROM=1).
+  // Microcode update port, synchronous to rom_b_clk (DUAL_ROM=1).
   input  wire [10:0] rom_b_addr,
   input  wire  [7:0] rom_b_din,
   output wire  [7:0] rom_b_dout,
   input  wire        rom_b_en,
-  input  wire        rom_b_we
+  input  wire        rom_b_we,
+  input  wire        rom_b_clk
 );
 
 reg jtag_reset=0;
@@ -95,6 +96,7 @@ wire ukpstart;
 wire [7:0] ukpdat;
 wire [2:0] addra;
 wire [2:0] addrb;
+wire [7:0] save_w;
 
 wire save;
 wire load;
@@ -122,6 +124,7 @@ generate
       .addra(rom_addr),
       .douta(rom_dout),
       .ena(1'b1),
+      .clkb(rom_b_clk),
       .addrb(rom_b_addr),
       .doutb(rom_b_dout),
       .enb(rom_b_en),
@@ -160,6 +163,7 @@ ukp #(
   .addra(addra),
   .addrb(addrb),
   .save(save),
+  .save_w(save_w),
   .load(load),
   .load_data(load_data),
   .connected(connected),
@@ -246,6 +250,7 @@ hid #(
   .addra(addra),
   .addrb(addrb),
   .save(save),
+  .save_w(save_w),
   .load(load),
   .load_data(load_data),
   .connected(connected)

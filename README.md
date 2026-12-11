@@ -134,15 +134,19 @@ The UKP instruction ROM has 2,048 byte-wide entries and an 11-bit address. Each 
 | `START`, `IN`, `IN_STATUS` | Mark a receive transaction, sample packets, and handle empty control status packets. |
 | `WAIT`, `CALL`, `RET`, `B*` | Schedule work and control execution. |
 
-`SAVE` and `LOAD` use addresses 0–3 for VID and PID in little-endian order. Address 4 holds a temporary descriptor byte, and `LOAD 5` reads the current port's type. `OUTR` can serialize W, interrupt token fields with computed CRC5, and the CRC16 bytes for `SET_PROTOCOL`.
+`SAVE` copies a received byte into addresses 0–4. `LOAD` reads those registers back into W. Addresses 0–3 hold VID and PID in little-endian order, and address 4 holds a temporary descriptor byte. `LOAD 5` reads the current port's type. `SAVE 5` writes the port's gamepad profile from W (0 generic, 1 8BitDo Micro, 2 8BitDo D-Input, 3 X-Input, 4 SpeedLink). Addresses 6 and 7 hold the low and high bytes of the port's report mask. `SAVE` writes those bytes from W and `LOAD` reads them back. `OUTR` can serialize W, interrupt token fields with computed CRC5, and the CRC16 bytes for `SET_PROTOCOL`.
 
 The microcode completes descriptor control reads with OUT status, uses SOF or low-speed keep-alive traffic while scheduling transfers, and allows at least 2 ms after the SET_ADDRESS status stage before sending the next setup to the new address. X-Input devices follow a device-specific initialization path.
 
-Regenerate the listing and memory image together after editing `ukp.s`:
+Regenerate the listing, hex memory image, and raw binary after editing `ukp.s`:
 
 ```sh
 (cd rom && python3 asukp.py)
 ```
+
+The assembler writes `ukp.lst`, `usb_hid_host_rom.mem`, and
+`usb_hid_host_rom.bin` in `rom/`. The binary contains the assembled bytes
+without padding to the full ROM size.
 
 The host uses the internal single-port ROM by default. [Generated listing](rom/ukp.lst)
 
@@ -152,8 +156,9 @@ Set `DUAL_ROM=1` and include the dual-port ROM source in the build. Port A serve
 
 | Port B signal | Purpose |
 | --- | --- |
+| `rom_b_clk` | Port B clock. Connect it to the controller's clock or to `clk` for a shared clock. |
 | `rom_b_addr[10:0]` | Byte address in the microcode image. |
-| `rom_b_en` | Enable a port B access on the rising edge of `clk`. |
+| `rom_b_en` | Enable a port B access on the rising edge of `rom_b_clk`. |
 | `rom_b_we` | Write strobe. A write requires both `rom_b_en` and `rom_b_we` high. |
 | `rom_b_din[7:0]` | Byte to write. |
 | `rom_b_dout[7:0]` | Registered read data. The output holds its last value during writes and while `rom_b_en` is low. With `DUAL_ROM=0`, this output reads zero. |

@@ -61,7 +61,8 @@ module top (
         .rom_b_din(8'b0),
         .rom_b_dout(),
         .rom_b_en(1'b0),
-        .rom_b_we(1'b0)
+        .rom_b_we(1'b0),
+        .rom_b_clk(1'b0)
     );
 
     // Show the current decoded input directly, without stretching or latching.

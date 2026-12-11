@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Arduino/SparkFun classification and report handling with Icarus."""
+"""Verify keyboard classification, report handling and gamepad profiles with Icarus."""
 from pathlib import Path
 import re
 import subprocess
@@ -35,6 +35,7 @@ def main():
                 f"-Ptest.CLASSIFY={labels['.classify']}",
                 f"-Ptest.CLASSIFIED={labels['.continue']}",
                 f"-Ptest.POLL={labels['in1x']}",
+                f"-Ptest.CONFIGURE_GAMEPAD={labels['configure_gamepad']}",
                 "-o", str(executable),
                 str(root / "rtl/usb_hid_host.sv"),
                 str(root / "rtl/ukp.sv"),

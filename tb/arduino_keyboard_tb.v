@@ -4,7 +4,7 @@
 // production microcode to classify the descriptors and select the IN endpoint.
 module test;
   parameter KEYBOARD_SUPPORT = 1;
-  parameter CLASSIFY = 0, CLASSIFIED = 0, POLL = 0;
+  parameter CLASSIFY = 0, CLASSIFIED = 0, POLL = 0, CONFIGURE_GAMEPAD = 0;
   localparam [10:0] RETURN = 11'h7ff;
   localparam S_OPCODE = 0, S_WAIT = 2, S_TX2 = 10;
 
@@ -154,6 +154,25 @@ module test;
   localparam [71:0] CDC_IAD = 72'h080b00020202000009;
   localparam [71:0] CATERINA = 72'h090400000102020100;
   localparam [71:0] BOOT_KEYBOARD = 72'h090400000103010100;
+  localparam [71:0] HID_GAMEPAD = 72'h090400000103000000;
+  localparam [71:0] XINPUT_GAMEPAD = 72'h0904000001ff5d0100;
+
+  task gamepad_config(input reg [15:0] vid, input reg [15:0] pid, input reg xinput,
+                      input reg [2:0] expected_profile, input reg [15:0] expected_mask);
+    begin
+      connected = 0; repeat (3) tick;
+      device_descriptor(vid, pid);
+      config_descriptor(xinput ? XINPUT_GAMEPAD : HID_GAMEPAD, xinput ? 3'd7 : 3'd3);
+      dut.ukp.wpc[0] = RETURN;
+      enter_ukp(CONFIGURE_GAMEPAD);
+      while (dut.ukp.pc != RETURN || dut.ukp.state != S_OPCODE) tick;
+      pause_ukp;
+      connected = 1; repeat (3) tick;
+      if ({dut.hid1.game_profile[0], dut.hid1.report_mask} !== {expected_profile, expected_mask})
+        $fatal(1, "Gamepad profile/mask for %h:%h were %d/%h, expected %d/%h",
+               vid, pid, dut.hid1.game_profile[0], dut.hid1.report_mask, expected_profile, expected_mask);
+    end
+  endtask
 
   integer profile;
   reg [15:0] vendor, product;
@@ -212,6 +231,12 @@ module test;
       $display("PASS ordinary boot keyboard: VID=%h KEYBOARD_SUPPORT=%0d", vendor, KEYBOARD_SUPPORT);
     end
 
+    gamepad_config(16'h2dc8, 16'h9020, 0, 3'd1, 16'h0302);
+    gamepad_config(16'h2dc8, 16'h310a, 0, 3'd2, 16'h00ff);
+    gamepad_config(16'h0738, 16'h2217, 0, 3'd4, 16'h00ff);
+    gamepad_config(16'h0738, 16'h2218, 0, 3'd0, 16'h00ff);
+    gamepad_config(16'h2dc8, 16'h9020, 1, 3'd3, 16'h02bd);
+    $display("PASS gamepad profile selection and report masks");
     $finish;
   end
 

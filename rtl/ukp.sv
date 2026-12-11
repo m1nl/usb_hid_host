@@ -83,6 +83,7 @@ module ukp #(
   output reg  [2:0] addra,
   output reg  [2:0] addrb,
   output reg  save,
+  output wire [7:0] save_w,
   output reg  load,
   input  wire [7:0] load_data,
 
@@ -118,6 +119,7 @@ reg  [7:0] insth;  // current instruction
 reg  [7:0] wk [PORTS-1:0];  // W register
 // Microcode loads W before the packet and leaves it stable through transmission.
 wire [7:0] tx_value = wk[port];
+assign save_w = tx_value;
 wire [10:0] poll_token = {tx_value[3:0], 7'd1};
 
 // SET_PROTOCOL(boot) has only one variable byte, wIndex[7:0].

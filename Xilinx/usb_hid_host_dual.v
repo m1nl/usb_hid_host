@@ -141,7 +141,8 @@ usb_hid_host #(
   .rom_b_din(8'b0),
   .rom_b_dout(),
   .rom_b_en(1'b0),
-  .rom_b_we(1'b0)
+  .rom_b_we(1'b0),
+  .rom_b_clk(1'b0)
 );
 
 wire [1:0] connerr_clk;

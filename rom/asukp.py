@@ -20,8 +20,7 @@
 # ---------------------------------------------------------------------------
 
 # This is python implementation of the asukp.pl script.
-# It is used to convert the UKP assembly code `ukp.s` into `../usb_hid_host_rom.mem`
-# It also generates a listing file `ukp.lst`
+# It assembles `ukp.s` into hex and raw binary ROM images and writes `ukp.lst`.
 
 import os
 import shutil
@@ -232,8 +231,9 @@ def main():
             line = f"{pc_start:04x}    {bytes_str:8}  {orig_line:<30}".strip()
             lst_file.write(f"{line}\n")
 
-    # Generate output file
     write_mem_file(rom)
+    with open("usb_hid_host_rom.bin", "wb") as f:
+        f.write(bytes(rom))
 
 
 def write_mem_file(rom):

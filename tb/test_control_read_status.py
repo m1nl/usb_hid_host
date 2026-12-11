@@ -27,6 +27,8 @@ def main():
             if (work / name).read_bytes() != (rom / name).read_bytes():
                 raise RuntimeError(f"rom/{name} needs regeneration")
         image = (work / "usb_hid_host_rom.mem").read_text().splitlines()
+        if (work / "usb_hid_host_rom.bin").read_bytes() != bytes(int(byte, 16) for byte in image):
+            raise RuntimeError("Raw ROM image differs from the hex image")
         if len(image) > ROM_SIZE:
             raise RuntimeError(f"ROM overflow: {len(image)} entries")
         print(f"ROM: {len(image)}/{ROM_SIZE} entries", flush=True)

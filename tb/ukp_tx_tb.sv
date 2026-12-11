@@ -47,6 +47,7 @@ module tx_tb #(
   wire    [7:0] load_data = enumerate_device ? hid_load_data : device_regs[addra];
   wire    [2:0] addrb;
   wire          save;
+  wire    [7:0] save_w;
   wire          load;
   wire          ukprdy;
   wire          ukpstb;
@@ -90,6 +91,7 @@ module tx_tb #(
       .addra     (addra),
       .addrb     (addrb),
       .save      (save),
+      .save_w    (save_w),
       .load      (load),
       .load_data (load_data),
       .full_speed(full_speed),
@@ -141,6 +143,7 @@ module tx_tb #(
       .addra         (addra),
       .addrb         (addrb),
       .save          (save),
+      .save_w        (save_w),
       .load          (load),
       .load_data     (hid_load_data),
       .connected     (connected)

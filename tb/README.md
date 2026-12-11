@@ -4,6 +4,11 @@ SET_PROTOCOL CRC16, reset recovery timing, fixed boot-combo polling, and keyboar
 fallback when mouse setup fails. It also checks keyboard and mouse releases on
 disconnect.
 
+Run `python3 tb/test_arduino_keyboard.py` to check Arduino/SparkFun report
+handling and microcode selection of gamepad profiles and masks.
+`python3 tb/test_port_metadata.py` checks that the two ports can use different
+gamepad profiles at the same time.
+
 Run the cocotb synthetic keyboard test with Verilator from the repository root:
 
 ```sh

@@ -65,6 +65,7 @@ module hid #(
   input wire [7:0] ukpdat,
   input wire [2:0] addra,
   input wire [2:0] addrb,
+  input wire [7:0] save_w,
   input wire       save,
   input wire       load,
   output reg [7:0] load_data,
@@ -73,7 +74,15 @@ module hid #(
 );
 
 reg  [3:0] polling_interval;  // polling interval in ms
-reg [15:0] report_mask;       // bit mask which allows to selectively pick bytes from report
+reg [15:0] report_mask;
+reg [15:0] report_mask_cfg [PORTS-1:0];
+reg [2:0] game_profile [PORTS-1:0];
+
+localparam [2:0] GAME_GENERIC   = 3'd0;
+localparam [2:0] GAME_8BIT_MICRO = 3'd1;
+localparam [2:0] GAME_8BIT       = 3'd2;
+localparam [2:0] GAME_XINPUT    = 3'd3;
+localparam [2:0] GAME_SPEEDLINK = 3'd4;
 
 reg [7:0] dat [0:7];  // data in last response (up to 8 bytes, wraps-around)
 reg [3:0] rcvct;
@@ -101,7 +110,6 @@ wire [2:0] nexttype = port[0] ? typ_next[5:3] : typ_next[2:0];
 `endif
 
 wire arduino_keyboard = nexttype[2] & ~nexttype[1]; // Not mouse or gamepad
-wire x_input = &nexttype;
 
 assign dbg_hid_report = {dat[7], dat[6], dat[5], dat[4], dat[3], dat[2], dat[1], dat[0]};
 
@@ -132,6 +140,26 @@ end
 wire [15:0] vid = vidreg[port];
 wire [15:0] pid = pidreg[port];
 
+// SAVE 5–7 use W. SAVE 0–4 still copy bytes from the receive buffer.
+always @(posedge clk) begin
+  if (reset) begin
+    for (integer p = 0; p < PORTS; p = p + 1) begin
+      report_mask_cfg[p] <= 16'h00ff;
+      game_profile[p] <= GAME_GENERIC;
+    end
+  end else if (connerr[port]) begin
+    report_mask_cfg[port] <= 16'h00ff;
+    game_profile[port] <= GAME_GENERIC;
+  end else if (save) begin
+    case (addra)
+      3'd5: game_profile[port] <= save_w[2:0];
+      3'd6: report_mask_cfg[port][7:0] <= save_w;
+      3'd7: report_mask_cfg[port][15:8] <= save_w;
+      default: ;
+    endcase
+  end
+end
+
 always @(posedge clk) begin
   case (addra)
     4'd0 : load_data <= vid[7:0];
@@ -140,6 +168,8 @@ always @(posedge clk) begin
     4'd3 : load_data <= pid[15:8];
     4'd4 : load_data <= tmp;
     4'd5 : load_data <= {5'b0, nexttype};
+    4'd6 : load_data <= report_mask_cfg[port][7:0];
+    4'd7 : load_data <= report_mask_cfg[port][15:8];
     default: load_data <= 8'bxxxxxxxx;
   endcase
 end
@@ -221,17 +251,10 @@ always @(posedge clk) begin
   if (!connected[port] || reset) begin  // Wrap-around when enumeration didn't finish
       report_mask <= 16'b1111111111111111;
   end else begin
-    casez ({nexttype, vid, pid})
-      {3'b110, 16'hzzzz, 16'hzzzz},  // TMK ADB mouse adapter
-      {3'b101, 16'hzzzz, 16'hzzzz}:  // Arduino keyboard
-        report_mask <= 16'b0000000111111110;  // skip report ID; pack modifiers/reserved/six keys
-      {3'b011, 16'h2dc8, 16'h9020}:  // 8BitDo Micro in D-Input mode
-        report_mask <= 16'b0000001100000010;
-      {3'b111, 16'hzzzz, 16'hzzzz}: // X-Input
-        report_mask <= 16'b0000001010111101;
-      default: begin                            // By default assume only 8 bytes in HID report
-        report_mask <= 16'b0000000011111111;
-      end
+    case (nexttype)
+      3'd3, 3'd5, 3'd7: report_mask <= report_mask_cfg[port];
+      3'd6: report_mask <= 16'h01fe;
+      default: report_mask <= 16'h00ff;
     endcase
   end
 end
@@ -255,8 +278,8 @@ always @(*) begin
     {mouse_btn, mouse_dx, mouse_dy} = {dat[0][2:0], dat[1], dat[2]};
 
   end else if (GAME_SUPPORT && typ == 3) begin
-    casez ({x_input, vid, pid})
-      {1'b0, 16'h2dc8, 16'h9020}: begin  // 8BitDo Micro in D-Input mode
+    case (game_profile[port])
+      GAME_8BIT_MICRO: begin  // 8BitDo Micro in D-Input mode
         {game_y, game_x, game_b, game_a} = {dat[1][4:3], dat[1][1:0]};  // buttons
         {game_sel, game_sta} = {dat[2][2], dat[2][3]};                  // - +
 
@@ -271,7 +294,7 @@ always @(*) begin
         // L2, L, R2, R
         game_extra = {dat[2][0], dat[1][6], dat[2][1], dat[1][7]};
       end
-      {1'b0, 16'h2dc8, 16'hzzzz}: begin  // 8BitDo, assume generic D-Input
+      GAME_8BIT: begin  // 8BitDo, assume generic D-Input
         {game_y, game_x, game_b, game_a} = {dat[1][4:3], dat[1][1:0]};  // buttons
         {game_sel, game_sta} = {dat[2][2], dat[2][3]};                  // - +
 
@@ -286,7 +309,7 @@ always @(*) begin
         // lt, lb, rt, rb
         game_extra = {dat[2][0], dat[1][6], dat[2][1], dat[1][7]};
       end
-      {1'b1, 16'hzzzz, 16'hzzzz}: begin  // Xbox 360 - compatible (X-Input)
+      GAME_XINPUT: begin  // Xbox 360 - compatible (X-Input)
         if (dat[0] == 8'h00) begin  // valid pad data
           if (XINPUT_SWAP_AB_XY)
             {game_x, game_y, game_a, game_b} = dat[2][7:4];  // swap X/Y and A/B
@@ -306,7 +329,7 @@ always @(*) begin
           game_extra = {(|dat[3]), dat[2][0], (|dat[4]), dat[2][1]};
         end
       end
-      {1'b0, 16'h0738, 16'h2217}: begin  // SpeedLink COMPETITION PRO Extra
+      GAME_SPEEDLINK: begin  // SpeedLink COMPETITION PRO Extra
         {game_y, game_x, game_b, game_a} = {dat[0][2], dat[0][0], dat[0][3], dat[0][1]};
 
         {game_l, game_r} = {dat[1][7:6] == 2'b00, dat[1][7:6] == 2'b11};

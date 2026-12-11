@@ -36,11 +36,12 @@
 
 ## Microcode memory and runtime updates
 
-- Edit `rom/ukp.s` and regenerate both outputs from the repository root with
+- Edit `rom/ukp.s` and regenerate the images from the repository root with
   `(cd rom && python3 asukp.py)`. Keep `rom/ukp.lst` and
-  `rom/usb_hid_host_rom.mem` in sync.
+  `rom/usb_hid_host_rom.mem` in sync. The raw `rom/usb_hid_host_rom.bin`
+  is generated locally.
 - The memory has 2,048 byte-wide entries and 11-bit addresses. The current
-  image uses 1,504 entries. The assembler aligns branch and call targets to
+  image uses 1,672 entries. The assembler aligns branch and call targets to
   eight-entry boundaries and does not enforce the memory capacity. Check the
   generated image and targets after microcode edits.
 - `MEMORY_FILE` initializes both ROM variants. A relative path is resolved from
@@ -49,8 +50,9 @@
 - `DUAL_ROM=0` selects `rtl/usb_hid_host_rom.v` and drives `rom_b_dout` to
   zero. `DUAL_ROM=1` selects `rtl/usb_hid_host_dual_rom.v`. Include the dual
   module in the source list for the writable configuration.
-- In dual mode, port A fetches UKP instructions. Port B is synchronous to
-  the same `clk`. Use `rom_b_addr[10:0]`, `rom_b_en`, `rom_b_we`, and
+- In dual mode, port A fetches UKP instructions on `clk`. Port B is synchronous
+  to `rom_b_clk`, which may share `clk` or use a separate clock. Use
+  `rom_b_addr[10:0]`, `rom_b_en`, `rom_b_we`, and
   `rom_b_din[7:0]` for writes. An enabled read with `rom_b_we=0` updates
   `rom_b_dout[7:0]`. The output holds during writes and disabled cycles.
 - Hold the host in reset during a patch, then read back the bytes before
@@ -80,6 +82,10 @@
   little-endian bytes. Address 4 is a temporary descriptor byte, and
   `LOAD 5` reads the current port's type. The classifier reuses address 4
   for the interface class, subclass, and protocol.
+- `SAVE 5` writes the active port's gamepad profile from W. `SAVE 6` and
+  `SAVE 7` write the low and high bytes of the port's report mask from W.
+  `LOAD 6` and `LOAD 7` read the mask bytes. The Arduino classifier and
+  `configure_gamepad` choose these values in microcode.
 - Enumeration depends on the all-ones report mask and buffer wraparound.
   During polling, select masks using the sequencer's `typ_next` for the
   active port. Using the decoded `typ` there previously corrupted the first
