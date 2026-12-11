@@ -1,196 +1,196 @@
-## usb_hid_host
+# usb_hid_host
 
-**a compact USB HID host core supporting low-speed and full-speed devices**
+A compact FPGA USB host core for low-speed and full-speed keyboards, mice, and gamepads.
 
-- Original work by nand2mario, 8/2023
-- Redesign by m1nl, 2/2026
-- Redesign again by Alastair M. Robinson, 11/26
-  - Brought two ports under the control of a single instance, significantly reducing footprint.
-  - More ports would be possible with minor firmware tweaks.
-  - Increased ROM width to 8 bits, added sub instruction, allowing the ukp sequencer to do comparisons and flow control.
-  - Moved device type and poll rate detection into software control.
-  - Added support for one specific composite device (Pi-top keyboard / trackpad).
-  - ROM is now within the hid host module, and no longer needs to be dual-ported to support multiple devices. (This means a core could potential use a second port to update or patch the ROM at runtime.)
+**The new default branch is [`dualport`](https://github.com/m1nl/usb_hid_host/tree/dualport). The previous version is available on [`main`](https://github.com/m1nl/usb_hid_host/tree/main).**
 
-This is based on the USB-HID work in:
-- [hi631's NES core for Tang Nano 9K](https://qiita.com/hi631/items/4f263ca676e4be14b9f8)
-- [UKP in FPGA pc8001](http://kwhr0.g2.xrea.com/hard/pc8001.html)
-- [Original usb_hid_host core](https://github.com/nand2mario/usb_hid_host/)
-
-Huge thanks to the authors.
-
-Thanks also to [@nitinseshadri](https://github.com/nitinseshadri) for researching the 8BitDo Micro's HID report layout in D-Input mode and investigating the report-length issue. Those findings informed the support added here.
-
-## Tested devices
-
-Working: (WARNING - may have been broken by AMR's changes - please test!)
-- 8BitDo Pro 3 utilizing bundled 2.4G wireless dongle
-- 8BitDo Ultimate 2C wireless utilizing bundled 2.4G wireless dongle (non-Bluetooth version)
-- Logitech, Inc. Unifying Receiver w/ Y-R0012 
-- Logitech, Inc. Unifying Receiver w/ K400r
-- SpeedLink COMPETITION PRO Extra USB Joystick
-- Legacy Logitech low-speed mouse
-- IBM Corp. NetVista Full Width Keyboard
-- Keychron C3 Pro
-- Keychron K2
-- Holtek Semiconductor, Inc. PS/2 keyboard + mouse controller (04d9:1400)
-- Logitech, Inc. F310 Gamepad (046d:c21d)
-
-Not working:
-- 8BitDo 8BitDo Retro Keyboard Receiver (2dc8:5201)
-- 8BitDo 8BitDo Retro 87 Adapter X (2dc8:202e)
-
-The 8BitDo retro keyboard does not send report events even after successful enumeration. It appears the keyboard exposes two interfaces (mouse + keyboard), and both must be enumerated before reports start being received. There are also reports that this keyboard supports only NKRO and not 6KRO, despite BOOT protocol support (typically associated with 6KRO) being required by the HID standard. Further work may be done to add support for this keyboard, but no guarantees can be made given the extent of changes that may be required.
+```sh
+git clone --branch dualport https://github.com/m1nl/usb_hid_host.git
+```
 
 ## Design overview
 
-This core is built to handle USB keyboards, mice and gamepads because I found no suitable options for pure FPGA hardware solution.
+One `usb_hid_host` instance services two physical USB ports. Both ports share a UKP microcode sequencer, a synchronous instruction ROM, and one HID decoder. The sequencer selects a port for each transaction and keeps per-port working state, including connection, speed, and device type. Device VID/PID and gamepad state are also kept per port. Sharing the sequencer and decoder reduces the hardware needed for two ports.
 
-The features of the design are:
-  * A small and efficient USB host controller core capable of supporting common HID devices such as keyboards, mice and gamepads.
-  * No CPU is required. The core handles all layers of the USB protocol relevant to HID devices.
-  * No USB interface IC (PHY) needed. The core communciates directly through the D+/D- USB pins.
-  * USB low-speed (1.5Mbps) and full-speed (12Mbps) support, utilizing a single 12MHz or 60MHz clock.
-  * Configurable polling interval per device type, speed, and VID/PID.
+UKP handles signaling, serialization, bit stuffing, and reception on D+/D−. The microcode controls enumeration, device classification, endpoint selection, polling intervals, and device-specific initialization. The HID decoder selects the relevant bytes from each report, packs them into an eight-byte buffer, and maps those bytes to the public outputs. Interrupt reads can receive up to 16 payload bytes, so profiles can select fields beyond the first eight.
 
-To make USB work is actually tricky. USB is designed to be implemented with both hardware and software. So a CPU is normally needed. The UKP and hi631's design uses a tiny microcode processor to be just able to support keyboards and a specific gamepad. This core extended the original design by adding mouse support, automatic detecting all three types of devices, and accomodating various types of gamepads. Then support for full-speed USB has been added - this involved complete redesign of the original code so it could support bigger frames (more than 8 bytes of data), USB full-speed / low-speed negotiation and additional USB transactions (`SET_IDLE`, `GET_DESCRIPTOR / DEVICE` and `GET_DESCRIPTOR / HID`).
+The core runs entirely in FPGA logic. Full-speed mode uses a 60 MHz clock and can also service low-speed devices. Low-speed-only mode uses a 12 MHz clock. The supplied microcode and RTL target two ports.
 
-## Major differences from original usb_hid_host
+## Integration
 
-This redesigned core differs significantly from the [original implementation](https://github.com/nand2mario/usb_hid_host/):
+Compile these four sources and instantiate `usb_hid_host` with named port connections.
 
-### General architecture
-- **Complete HDL rewrite** with UKP state machine moved into separate combinatorial and sequential processes supporting both low-speed (12MHz) and full-speed (60MHz) operation
-- **External ROM interface** replacing embedded ROM, allowing easier microcode updates
-- **Module interface changes**: separate input/output signals (`usb_dm_i/o`, `usb_dp_i/o`, `usb_oe`), renamed signals (`report` → `full_report`, `key1-4` → `key_0-3`), added `cs`, `busy`, `dbg_hid_regs`
-- **FULL_SPEED parameter** for conditional full-speed support with clock prescaler for low-speed devices
-- **XINPUT_SWAP_AB_XY parameter** swaps A/B and X/Y for all X-Input devices by default; set it to `0` to retain the original mapping. D-Input mappings are unaffected.
+- [`rtl/usb_hid_host.sv`](rtl/usb_hid_host.sv)
+- [`rtl/ukp.sv`](rtl/ukp.sv)
+- [`rtl/hid.sv`](rtl/hid.sv)
+- [`rtl/usb_hid_host_rom.v`](rtl/usb_hid_host_rom.v)
 
-### Microcode and USB protocol
-- **Expanded UKP microcode** with additional enumeration steps:
-  - `GET_DESCRIPTOR / DEVICE` transaction to capture VID/PID
-  - `SET_IDLE` transaction with `STALL` response handling
-  - `GET_DESCRIPTOR / HID` transaction
-- **Xbox 360-compatible gamepad initialization** with vendor-specific transactions:
-  - LED control packet (`XINPUT_LED`) required by 8BitDo controllers
-  - Magic initialization packet (`XINPUT_INIT`) required by third-party controllers
-  - Conditional enumeration path based on interface protocol detection
-- **New microcode instructions**: `OUTR` (output register), `SAVE` (save to register), `LOAD` (load from register), `BSTALL` (branch on STALL), `BNF` (branch if not full-speed), `BZ` (branch if zero), `BJMP` (unconditional branch), enhanced `BE` (speed detection)
-- **Device-specific endpoint polling** using captured VID/PID (e.g., 8BitDo Ultimate 2C uses endpoints 4/5 vs standard 1/2), with configurable `polling_interval` per device type and speed
-- **SOF frame generation** every 1ms for full-speed devices
+The top-level module instantiates its own ROM. Make the generated image available to synthesis and simulation under the path selected by `MEMORY_FILE`. Relative paths are resolved from the tools' working directory. Projects migrating from `main` should update their source list, USB wiring, and report handling for the interfaces below. [ROM image](rom/usb_hid_host_rom.mem)
 
-### Device support
-- **VID/PID-based HID report mapping** for improved gamepad compatibility:
-  - 8BitDo controllers in X-Input mode: D-pad and button mappings
-  - 8BitDo controllers in D-Input mode (VID 0x2dc8): custom HAT switch decoding, shoulder button mapping
-  - 8BitDo Micro in D-Input mode (VID/PID 0x2dc8:0x9020): D-pad and button mapping, with selected bytes packed from reports longer than eight bytes
-  - VID/PID-specific IN/OUT endpoint payload selection (e.g., 8BitDo Ultimate 2C uses endpoint 4/5 vs default 1/2)
-  - Speedlink Competition PRO (VID 0x040b, 0x0738): joystick position interpretation
-  - Generic fallback for standard gamepad layouts
+| Parameter | Default | Purpose |
+| --- | --- | --- |
+| `PORTS` | `2` | Number of physical port lanes. Use `2` with the supplied implementation. |
+| `FULL_SPEED` | `1` | `1` uses a 60 MHz clock with full- and low-speed device support. `0` uses a 12 MHz clock for low speed. |
+| `KEYBOARD_SUPPORT` | `1` | Enable keyboard decoding. |
+| `MOUSE_SUPPORT` | `1` | Enable mouse decoding. |
+| `GAME_SUPPORT` | `1` | Enable gamepad decoding. |
+| `XINPUT_SWAP_AB_XY` | `0` | Set to `1` to swap A/B and X/Y for X-Input devices. |
+| `MEMORY_FILE` | `"usb_hid_host_rom.mem"` | Initialization file for the internal microcode ROM. |
+| `DUAL_ROM` | `0` | Set to `1` for the writable dual-port microcode memory described below. |
 
-## Lessons learned and tips for further development
+Drive `reset` high to reset the core. For each physical port, connect the D+ and D− pin levels to `usb_dp_i[p]` and `usb_dm_i[p]`. Drive those pins from `usb_dp_o[p]` and `usb_dm_o[p]` while `usb_oe[p]` is high, and put the outputs in high impedance otherwise. The IcePi Zero example shows the top-level bidirectional connections. [Example RTL](examples/icepi-zero/top.sv)
 
-- some devices won't send HID reports unless enumerated same way standard PC does it - so after `SET_CONFIGURATION`, `SET_IDLE` and `GET_DESCRIPTOR / HID` transactions have to follow
-- full-speed devices send packets of different lengths so we cannot make assumptions about their size - I noted that Speedlink joystick is able to send entire packet in a single frame, whereas Logitech wireless keyboard splits packets into 8-byte frames (both full-speed)
-- we need to support `STALL` response as some low-speed devices do not support `SET_IDLE` request and enumeration fails
-- full-speed devices need `SOF` transaction being sent every 1ms; they don't care about the frame number though :)
-- some devices use non-standard endpoint numbers - i.e. 8BitDo controllers use endpoint 4 for HID or Xbox 360-compatible endpoint
-- Xbox 360-compatible gamepads require vendor-specific initialization sequence (see [linux xpad driver](https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c) and [Jakob's blog post](https://jakob.space/blog/sorry-guys-i-have-to-troubleshoot-my-usb-drivers-before-i-can-play.html))
+### Interpreting reports
 
-## Hardware design
+| Signal | Meaning |
+| --- | --- |
+| `full_report` | One-clock pulse for a decoded input report or a keyboard or mouse release event generated on disconnect. |
+| `report_port` | Physical port index associated with the event. Sample it with `full_report`. |
+| `typ` | Report type. `0` means no type, `1` keyboard, `2` mouse, and `3` gamepad. Sample it with `full_report`. |
+| `port_connected[p]` | Port `p` has completed enumeration and is free of a reported connection error. |
+| `connerr[p]` | Connection or protocol error indication for port `p`. |
+| `dbg_hid_report` | Shared packed receive buffer for debugging. |
 
-The updated core has been tested with EBAZ4205 board ( https://github.com/XyleMora/EBAZ4205 , https://github.com/m1nl/ebaz4205-hdmi-demo ). The following devices has been validated and they're working properly:
-- 8BitDo Ultimate 2C Wireless Pad in D-Input (legacy) and X-Input (Xbox 360-compatible mode)
-- Logitech keyboard with Logitech Unifying receiver
-- SpeedLink Competition PRO Extra
-- old Logitech low-speed USB mouse
+#### Keyboard
 
-![ebaz4205 testing](doc/ebaz4205_test.jpg?raw=true "ebaz4205 testing")
+`key_modifiers` holds the modifier bitmap. `key_0` through `key_5` hold up to six HID usage codes, with zero used for empty slots. The keyboard outputs are shared across ports and hold the most recent keyboard state. To retain a separate keyboard state for each port, latch the outputs by `report_port` on keyboard events. [Keyboard usage code reference](https://gist.github.com/MightyPork/6da26e382a7ad91b5496ee55fdc73db2)
 
-60MHz clock has been generated with PLL.
+#### Mouse
 
-Sample connection guide has been provided nand2mario with the original version of the core. I didn't validate if it works with Tang Nano, I used direct USB <-> GPIO connection for my Xilinx board and had no issues with short cables. I'm not an expert in electrical engineering, but I think the series resistor values in the original version of the core are not valid. I'd recommend using 22 Ohm series resistor with FPGA GPIO as in [FOMU](https://workshop.fomu.im/en/latest/_static/reference/schematic-pvt.pdf) to match impedance of USB line - FPGA inputs are usually around 50 Ohm, so 22 Ohm resistors with D+ and D- lines should be just fine. I'd also recommend to use 15 kOhm pull-downs and ESD protection diodes.
+`mouse_btn[2:0]` holds middle, right, and left button state. `mouse_dx` and `mouse_dy` are signed eight-bit relative movements. Consume each movement once on a mouse event and use `report_port` to route it to the correct port. A disconnect release clears the shared mouse state when the departing port owns it.
 
-For reference design I'd recommend to use [icepi-zero](https://github.com/cheyao/icepi-zero) board USB frontend - remember that the board allows you to reconfigure USB either as device or host, so if you're designing host-only USB, connect `USBD_PULL_*` nets to GND and remove 1 kOhm resistors or wire `USBD_PULL_*` nets to FPGA GPIO pins and then pull them down to GND.
+#### Gamepad
 
-![icepi-zero USB frontend design](doc/icepi_usb.png?raw=true "icepi-zero USB frontend design")
+Directions and primary buttons are bit vectors indexed by port. For example, `game_l[1]` is the left direction on port 1. `game_extra[4*p +: 4]` holds the four profile-specific extra buttons for port `p`. Gamepad state is held independently for each port and cleared when that port goes down.
 
-## Xilinx-specific design files
+## Device support
 
-In Xilinx directory you can find version of the core utilizing two USB ports and uses XDC_* macros for CDC synchronization; there are also XDC files with timing constraints and example PIN definitions.
+| Device or profile | Behavior |
+| --- | --- |
+| Boot keyboards and mice | Fixed keyboard and mouse report layouts. |
+| Boot keyboard and mouse composites | Supports keyboard interface 0 on IN endpoint 1 and mouse interface 1 on IN endpoint 2. A failed mouse setup leaves keyboard polling active. |
+| Pi-top keyboard/trackpad (`1c40:04d4`) | Device-specific keyboard and trackpad polling, with a read of the media-key endpoint to keep reports flowing. |
+| TMK ADB converter (`feed:0adb`) | Device-specific keyboard and mouse polling and report handling. |
+| Arduino and SparkFun AVR keyboards | The microcode recognizes VIDs `2341` and `1b4f` with the standard CDC association layout (`02/00/00`), across PIDs. It uses IN endpoint 4 and expects report ID 2 followed by the eight-byte keyboard payload. The standard Caterina layout (`02/02/01`) is excluded. |
+| Gamepads | Includes Xbox 360-compatible initialization, device-specific 8BitDo mappings and endpoints, a mapping for the SpeedLink COMPETITION PRO Extra, and a fallback for common report layouts. The 8BitDo Micro has a dedicated D-Input profile (`2dc8:9020`). |
+
+The AVR keyboard profile assumes CDC is enabled, the HID interface uses endpoint 4, and Keyboard is the sole HID report producer. Other interface orders, report IDs, and NKRO layouts can require another profile.
+
+The core targets directly attached devices and built-in report layouts. It reads a short prefix of the HID report descriptor during enumeration. A new layout usually requires a decoder mapping and may also need a microcode change for interface setup or endpoint selection. The receiver uses packet framing and leaves receive CRC16 unchecked.
+
+### Tested devices
+
+Tested as keyboard and mouse combos on `dualport`:
+
+- Logitech Unifying receiver with keyboard and mouse
+- TMK ADB converter (`feed:0adb`) with keyboard and mouse
+
+#### Earlier hardware results
+
+These devices were reported working with the previous implementation. Treat the list as a starting point for testing on `dualport`.
+
+- 8BitDo Pro 3 with its bundled 2.4 GHz receiver
+- 8BitDo Ultimate 2C Wireless with its bundled 2.4 GHz receiver
+- Logitech Unifying receiver with Y-R0012 or K400r
+- SpeedLink COMPETITION PRO Extra, Logitech F310 (`046d:c21d`), and a legacy Logitech low-speed mouse
+- IBM NetVista Full Width Keyboard, Keychron C3 Pro, and Keychron K2
+- Holtek PS/2 keyboard and mouse controller (`04d9:1400`)
+
+The 8BitDo Retro Keyboard Receiver (`2dc8:5201`) and Retro 87 Adapter X (`2dc8:202e`) previously enumerated without delivering usable keyboard reports. The current boot-composite path has synthetic coverage. Hardware compatibility for those adapters remains unverified.
+
+## Hardware examples
+
+### IcePi Zero
+
+The example uses a 50 MHz board clock and a PLL to supply the core with 60 MHz. It wires both USB ports and displays decoded input on the LEDs. To build the bitstream with Yosys, nextpnr-ecp5, and ecppack, run:
+
+```sh
+make -C examples/icepi-zero build
+```
+
+The `debug` target loads the FPGA with openFPGALoader. The `install` target writes flash. A bare `make` selects `debug`. The board schematic excerpt and example constraints show the USB frontend and pin mapping. [Example project](examples/icepi-zero) · [Pin constraints](examples/icepi-zero/icepi-zero.lpf)
+
+![IcePi Zero USB frontend](doc/icepi_usb.png)
+
+### EBAZ4205 and Xilinx
+
+The Xilinx wrapper instantiates one shared two-port host. It accepts both USB ports in the `usb_clk` domain and delivers the existing keyboard, optional mouse, per-port gamepad, and connection error outputs in the application `clk` domain. Compile the wrapper and reset synchronizer alongside the core sources in Vivado with XPM CDC and FIFO support. Use the I/O buffer snippet and pin constraints as references when wiring the project top level. [Xilinx wrapper](Xilinx/usb_hid_host_dual.v) · [Reset synchronizer](Xilinx/util_reset_sync.v) · [I/O buffer snippet](Xilinx/system_top.v) · [Pin constraints](Xilinx/system_constr.xdc)
+
+`DEBUG=1` selects physical port 0, `DEBUG=2` selects port 1, and `DEBUG=0` disables the debug stream. `DEBUG_MODE=0` captures the selected port's raw HID buffer on reports. Mode 1 logs connection status changes with `port_connected` in bits `[3:2]` and `connerr` in bits `[1:0]`. Mode 2 logs transitions on the selected port's USB lines. Each sample contains `typ`, both ports' D− and D+ inputs and outputs, and `usb_oe` in bits `[25:24]`, `[23:22]`, `[19:18]`, `[15:14]`, `[11:10]`, and `[1:0]`, respectively.
+
+Earlier EBAZ4205 hardware tests covered the 8BitDo Ultimate 2C in D-Input and X-Input modes, a Logitech Unifying receiver and keyboard, the SpeedLink joystick, and a low-speed Logitech mouse. [EBAZ4205 demo project](https://github.com/m1nl/ebaz4205-hdmi-demo)
+
+![Earlier EBAZ4205 hardware test](doc/ebaz4205_test.jpg)
+
+## Microcode processor
+
+The UKP instruction ROM has 2,048 byte-wide entries and an 11-bit address. Each instruction byte uses its low nibble to select the operation. The high nibble selects variants such as branch conditions and `SETTYPE`. The sequencer has a shared program counter and a two-entry return stack, with an eight-bit W register per port. The assembler aligns branch and call targets to eight-entry boundaries. [UKP implementation](rtl/ukp.sv) · [Microcode source](rom/ukp.s)
+
+| Instructions | Role |
+| --- | --- |
+| `NEXTPORT`, `SETCONNECT`, `SETTYPE` | Select a port and update its connection or device type state. |
+| `LDI`, `SUB`, `DEC`, `LOAD`, `SAVE` | Work with counters, captured descriptor bytes, and per-port state. |
+| `OUT4`, `OUTB`, `OUTR`, `HIZ` | Drive the USB lines, serialize bytes, and release the bus. |
+| `START`, `IN`, `IN_STATUS` | Mark a receive transaction, sample packets, and handle empty control status packets. |
+| `WAIT`, `CALL`, `RET`, `B*` | Schedule work and control execution. |
+
+`SAVE` and `LOAD` use addresses 0–3 for VID and PID in little-endian order. Address 4 holds a temporary descriptor byte, and `LOAD 5` reads the current port's type. `OUTR` can serialize W, interrupt token fields with computed CRC5, and the CRC16 bytes for `SET_PROTOCOL`.
+
+The microcode completes descriptor control reads with OUT status, uses SOF or low-speed keep-alive traffic while scheduling transfers, and allows at least 2 ms after the SET_ADDRESS status stage before sending the next setup to the new address. X-Input devices follow a device-specific initialization path.
+
+Regenerate the listing and memory image together after editing `ukp.s`:
+
+```sh
+(cd rom && python3 asukp.py)
+```
+
+The host uses the internal single-port ROM by default. [Generated listing](rom/ukp.lst)
+
+### Updating microcode in-system
+
+Set `DUAL_ROM=1` and include the dual-port ROM source in the build. Port A serves UKP instruction fetches. Port B lets an external controller read or write the same microcode memory, so it can load updated firmware without rebuilding the ROM or FPGA bitstream. `MEMORY_FILE` supplies the boot image in either mode. [Dual-port ROM](rtl/usb_hid_host_dual_rom.v)
+
+| Port B signal | Purpose |
+| --- | --- |
+| `rom_b_addr[10:0]` | Byte address in the microcode image. |
+| `rom_b_en` | Enable a port B access on the rising edge of `clk`. |
+| `rom_b_we` | Write strobe. A write requires both `rom_b_en` and `rom_b_we` high. |
+| `rom_b_din[7:0]` | Byte to write. |
+| `rom_b_dout[7:0]` | Registered read data. The output holds its last value during writes and while `rom_b_en` is low. With `DUAL_ROM=0`, this output reads zero. |
+
+Hold the host in `reset` while loading or patching an image. A fetch concurrent with a write to the same address has device-dependent behavior. Read back the programmed bytes before releasing reset, then let UKP start again at address zero. Updates persist across host reset. FPGA reconfiguration reloads `MEMORY_FILE`.
 
 ## Testbench
 
-You can find a very crude testbench in `tb/` directory. It's purpose is to generate `dump.vcd` file to be viewed with gtkwave in order to check if the USB enumeration succeeds - I used it mainly for UKP microcode development. There are no tests, which validate the core itself. PRs are welcome :)
+From the repository root, run the focused Icarus Verilog regressions:
 
-![vcd file viewed with gtkwave](doc/gtkwave_usb.png?raw=true "vcd file viewed with gtkwave")
-
-## The Microcode Processor (UKP)
-
-* Each instruction has a 4-bit OP code (except for BX instructions have additonal nibble for branch condition) and 0-3 4-bit operands.
-* 5 registers
-  * PC: program counter
-  * W: 8-bit register that counts the number of times of some operation (e.g. number of bits to receive)
-  * C flag: A 1-bit register that indicates whether or not the device is connected
-  * T / timing counter: 3-bit counter for USB timing (the core does 5x oversampling for full-speed and 8x for low-speed)
-  * Timer: counter making 1ms (used with WAIT instruction)
-
-| OpCode | Instruction | Effect |
-|--------|-------------|--------|
-| 0      | NOP         | No operation |
-| 1      | LDI         | Load 8-bit constant into W |
-| 2      | START       | Marks start of USB packet |
-| 3      | OUT4        | Output 4 bits |
-| 4      | ----        | ---- |
-| 5      | HIZ         | Set both D+ and D- to hi-impedance |
-| 6      | OUTB        | Output a byte (8 bits) |
-| 7      | RET         | Return to the next instruction of last CALL |
-| 8      | CALL        | Save PC and jump to address |
-| 9      | ----        | Prefix for BX instructions listed below |
-| A      | OUTR        | Output a byte from register (8 bits) |
-| B      | DEC         | Decrement W register |
-| C      | SAVE        | Save receive buffer byte into register |
-| D      | IN          | Wait for input packet and proceed with sampling. Finish if both D+ and D- are 0, proceed to the next instruction. Decrement the W register with every bit received and strobe when payload byte is ready. |
-| E      | WAIT	       | Wait for 1ms timing |
-| F      | LOAD        | Loads a byte from register into W |
-| 9 0    | BE          | Jump to address when D+ and D- are both 0 or 1, or line error condition when connected; set full-speed mode if D+ is high otherwise |
-| 9 1    | BC          | Jump to address when connected |
-| 9 2    | BNAK        | Jump to address when previous IN transaction returned NAK |
-| 9 3    | BSTALL      | Jump to address when previous IN transaction returned STALL |
-| 9 4    | BNZ         | Jump to address when W register is not zero |
-| 9 5    | BZ          | Jump to address when W register is zero |
-| 9 6    | BNF         | Jump to address when device is not full-speed |
-| 9 7    | BJMP        | Unconditional branch to address |
-
-```
-RW Registers: 0 (VID_L), 1 (VID_H), 2 (PID_L), 3 (PID_H), 4 (INTERFACE_CLASS), 5 (INTERFACE_SUBCLASS), 6 (INTERFACE_PROTOCOL), 7 (UNUSED)
-RO Registers: 8 (INP0), 9 (INP1) - two bytes of IN endpoint polling transaction (may differ depending on VID / PID).
+```sh
+python3 tb/test_control_read_status.py
+python3 tb/test_arduino_keyboard.py
+python3 tb/test_port_metadata.py
+python3 tb/test_ukp_tx.py
 ```
 
-## Interpreting USB HID reports
+These check control-read status, address recovery at both speeds, writable microcode readback and execution, AVR keyboard classification and report decoding, per-port metadata, transmit CRCs, fixed boot-composite polling, and disconnect release events. The address-recovery test uses the production frame timer.
 
-All HID events are transmitted in messages, *HID reports* in USB terminology. For our `usb_hid_host` module, the `typ` output indicates the device type, and when it is not zero, a pulse in the `full_report` output signifies the arrival of a HID report.
+The cocotb test drives D+/D− through enumeration and the first boot keyboard report. It checks `typ == 1`, the source port, and decoded Left Shift + A. Run it with Verilator and cocotb:
 
-## Keyboard
+```sh
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install -r tb/requirements.txt
+make -C tb
+```
 
-The microcode selects the Arduino Keyboard profile for VIDs `2341` (Arduino) and `1b4f` (SparkFun) when the captured configuration bytes match the standard CDC association layout (`02/00/00`). It accepts any PID. The standard Caterina bootloader uses a different layout (`02/02/01`). This profile assumes standard AVR firmware with CDC enabled, HID on IN endpoint 4, and a nine-byte report containing ID `2` followed by modifiers, a reserved byte, and six keys. With `KEYBOARD_SUPPORT=1`, the core skips the report ID and exposes the usual keyboard outputs. The Keyboard library should be the sole HID report producer. Disabling CDC, adding other USB modules, or using a different board core can change the layout.
+The Verilator simulation uses accelerated frame timing. Open `tb/dump.vcd` in GTKWave to inspect the transactions. [Testbench notes](tb/README.md)
 
-USB keyboards transmit *scancodes* instead of ASCII codes. Therefore `key_0`, `key_1`, `key_2`, and `key_3` represent scancodes of the currently pressed keys. The `key_modifiers` output indicates the status of modifier keys like shift, ctrl, etc. If you need to convert the scancodes to ASCII, a simple method is demonstrated in the demo project (which supports up to 2 simultaneously pressed keys and lacks auto-repeat functionality).
+## Credits and references
 
-If you prefer to do the conversion on your own, you can find scancodes in the "keyboard/Keypad Page" sector of the HID Usage Tables. See [scancode](https://gist.github.com/MightyPork/6da26e382a7ad91b5496ee55fdc73db2)
-
-## Mouse
-
-Mouse reports consist of button states and delta movements in the X and Y directions (`mouse_dx` and `mouse_dy`).
-
-## Gamepad
-
-Gamepad reports are more straightforward, as they represent the status of the buttons directly. Currently, only 10 buttons are exposed, but it should be straightforward to add more if they are present in the HID report. Gamepad outputs may differ depending on the pad used, there is a logic block which maps HID report to individual buttons depending on USB VID.
-
-## References
-
-* [Original usb_hid_host core](https://github.com/nand2mario/usb_hid_host/)
-* [OSDev Wiki: USB Human Interface Devices](https://wiki.osdev.org/USB_Human_Interface_Devices)
-* [USB Made Simple](https://www.usbmadesimple.co.uk/)
-* [USB in a Nutshell](https://www.beyondlogic.org/usbnutshell/usb1.shtml)
-* [Understanding HID report descriptors](http://who-t.blogspot.com/2018/12/understanding-hid-report-descriptors.html)
+- nand2mario wrote the original USB HID host core and its UKP microcode sequencer in 2023. [Original usb_hid_host core](https://github.com/nand2mario/usb_hid_host/) · [Original UKP RTL](https://github.com/nand2mario/usb_hid_host/blob/main/src/usb_hid_host.v)
+- m1nl redesigned the core in 2026.
+- Alastair M. Robinson added the shared dual-port architecture and initial combo-device support for the Pi-top keyboard and trackpad in 2026.
+- The original design builds on hi631's Tang Nano 9K NES core and the UKP work in FPGA PC-8001. [hi631's implementation](https://qiita.com/hi631/items/4f263ca676e4be14b9f8) · [FPGA PC-8001 UKP](http://kwhr0.g2.xrea.com/hard/pc8001.html)
+- Thanks to nitinseshadri for investigating the 8BitDo Micro D-Input report layout and report lengths. [@nitinseshadri](https://github.com/nitinseshadri)
+- X-Input initialization references. [Linux xpad driver](https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c) · [Jakob's controller investigation](https://jakob.space/blog/sorry-guys-i-have-to-troubleshoot-my-usb-drivers-before-i-can-play.html)
+- USB and HID background. [USB in a Nutshell](https://www.beyondlogic.org/usbnutshell/usb1.shtml) · [OSDev USB HID](https://wiki.osdev.org/USB_Human_Interface_Devices) · [Understanding HID report descriptors](http://who-t.blogspot.com/2018/12/understanding-hid-report-descriptors.html)
+- Apache License 2.0. [License](LICENSE)
