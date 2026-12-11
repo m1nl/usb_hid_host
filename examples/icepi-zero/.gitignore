@@ -1,3 +1,5 @@
 bitstream.bit
 bitstream.config
 bitstream.json
+/synth.log
+/pnr.log

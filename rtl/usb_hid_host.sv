@@ -28,7 +28,8 @@ module usb_hid_host #(
   parameter MOUSE_SUPPORT = 1,
   parameter GAME_SUPPORT = 1,
   parameter XINPUT_SWAP_AB_XY = 0,  // swap A/B and X/Y for all XInput devices
-  parameter MEMORY_FILE = "usb_hid_host_rom.mem"
+  parameter MEMORY_FILE = "usb_hid_host_rom.mem",
+  parameter DUAL_ROM = 0
 ) (
   input wire clk,    // 60MHz clock when FULL_SPEED=1, otherwise 12MHz
   input wire reset,  // reset
@@ -37,12 +38,14 @@ module usb_hid_host #(
   input  wire [PORTS-1:0] usb_dp_i,  // USB D+
   output wire [PORTS-1:0] usb_dm_o,  // USB D-
   output wire [PORTS-1:0] usb_dp_o,  // USB D+
-  output wire [PORTS-1:0] usb_oe,              // USB OE
+  output wire [PORTS-1:0] usb_oe,    // USB OE
 
   // key_*, mouse_*, game_* valid depending on typ
-  output reg  [1:0] typ,    // device type. 0: no device, 1: keyboard, 2: mouse, 3: gamepad
-  output reg  full_report,  // pulse after full report received from device
-  output wire [PORTS-1:0] connerr,      // connection or protocol error
+  output reg  [1:0] typ,                        // device type. 0: no device, 1: keyboard, 2: mouse, 3: gamepad
+  output reg  full_report,                      // pulse after full report received from device
+  output reg  [$clog2(PORTS-1):0] report_port,  // physical port, valid with full_report
+  output wire [PORTS-1:0] connerr,              // connection or protocol error
+  output wire [PORTS-1:0] port_connected,       // enumerated ports without connection errors
 
   // keyboard
   output reg [7:0] key_modifiers,
@@ -74,8 +77,12 @@ module usb_hid_host #(
   // debug
   output wire [63:0] dbg_hid_report,  // last HID report
 
-  output reg [$clog2(PORTS-1):0] report_port,  // physical port, valid with full_report
-  output wire [PORTS-1:0] port_connected      // enumerated ports without connection errors
+  // Synchronous microcode update port (DUAL_ROM=1).
+  input  wire [10:0] rom_b_addr,
+  input  wire  [7:0] rom_b_din,
+  output wire  [7:0] rom_b_dout,
+  input  wire        rom_b_en,
+  input  wire        rom_b_we
 );
 
 reg jtag_reset=0;
@@ -88,8 +95,10 @@ wire ukpstart;
 wire [7:0] ukpdat;
 wire [2:0] addra;
 wire [2:0] addrb;
+
 wire save;
 wire load;
+
 wire [PORTS-1:0] connected;
 wire [7:0] load_data;
 wire full_report_i;
@@ -101,17 +110,37 @@ wire [$clog2(PORTS-1):0] port;
 
 // rom
 wire [10:0] rom_addr;
-wire [7:0] rom_dout;
-wire       rom_en;
+wire  [7:0] rom_dout;
+wire        rom_en;
 
-usb_hid_host_rom #(
-  .MEMORY_FILE(MEMORY_FILE)
-) rom (
-  .clk(clk),
-  .addr(rom_addr),
-  .dout(rom_dout),
-  .en(rom_en)
-);
+generate
+  if (DUAL_ROM) begin : dual_rom
+    usb_hid_host_dual_rom #(
+      .MEMORY_FILE(MEMORY_FILE)
+    ) rom (
+      .clk(clk),
+      .addra(rom_addr),
+      .douta(rom_dout),
+      .ena(1'b1),
+      .addrb(rom_b_addr),
+      .doutb(rom_b_dout),
+      .enb(rom_b_en),
+      .dinb(rom_b_din),
+      .web(rom_b_we)
+    );
+  end else begin : single_rom
+    assign rom_b_dout = 8'b0;
+
+    usb_hid_host_rom #(
+      .MEMORY_FILE(MEMORY_FILE)
+    ) rom (
+      .clk(clk),
+      .addr(rom_addr),
+      .dout(rom_dout),
+      .en(1'b1)  // helps with timing pressure on congested devices
+    );
+  end
+endgenerate
 
 ukp #(
   .PORTS(PORTS),
@@ -145,8 +174,10 @@ ukp #(
 );
 
 wire [1:0] hidtype;
+
 wire [7:0] keys [5:0];
-wire [7:0] keymods;
+wire [7:0] key_modifiers_i;
+
 wire [7:0] mousedx;
 wire [7:0] mousedy;
 wire [2:0] mousebtn;
@@ -177,13 +208,18 @@ hid #(
   .full_report(full_report_i),
   .connerr(connerr),
 
-  .key_modifiers(keymods),
-  .key_0(keys[0]), .key_1(keys[1]), .key_2(keys[2]), .key_3(keys[3]), .key_4(keys[4]), .key_5(keys[5]),  
+  .key_modifiers(key_modifiers_i),
+  .key_0(keys[0]),
+  .key_1(keys[1]),
+  .key_2(keys[2]),
+  .key_3(keys[3]),
+  .key_4(keys[4]),
+  .key_5(keys[5]),
 
   .mouse_btn(mousebtn),
   .mouse_dx(mousedx),
   .mouse_dy(mousedy),
-  
+
   .game_l(game_l_i),
   .game_r(game_r_i),
   .game_u(game_u_i),
@@ -200,7 +236,7 @@ hid #(
   .dbg_hid_report(dbg_hid_report),
 
   .full_speed(full_speed),
-  
+
   .port(port),
   .typ_next(typ_next),
   .ukprdy(ukprdy),
@@ -215,46 +251,49 @@ hid #(
   .connected(connected)
 );
 
-// latch outputs:
-
+// latch outputs
 integer i;
+
 reg [$clog2(PORTS-1):0] keyboard_port;
 reg [$clog2(PORTS-1):0] mouse_port;
 reg keyboard_active;
 reg mouse_active;
+
 wire [PORTS-1:0] port_down = ~connected | connerr;
 assign port_connected = ~port_down;
+
 wire report_ready = full_report_i && (!port_down[port] || hidtype == 2'b11);
-// Leave an idle cycle between the two releases from a composite device.
+
+// leave an idle cycle between the two releases from a composite device.
 wire release_slot = !report_ready && !full_report;
 wire release_keyboard = release_slot && keyboard_active && port_down[keyboard_port];
 wire release_mouse = release_slot && !release_keyboard && mouse_active && port_down[mouse_port];
 
-always @(posedge clk) begin  
+always @(posedge clk) begin
   full_report <= 1'b0;
 
   if (report_ready) begin
-    if(hidtype==2'b01) begin
+    if (hidtype == 2'b01) begin
       key_0 <= keys[0];
       key_1 <= keys[1];
       key_2 <= keys[2];
       key_3 <= keys[3];
       key_4 <= keys[4];
       key_5 <= keys[5];
-      key_modifiers <= keymods;
+      key_modifiers <= key_modifiers_i;
       keyboard_port <= port;
       keyboard_active <= 1'b1;
     end
-    
-    if(hidtype==2'b10) begin
+
+    if (hidtype == 2'b10) begin
       mouse_dx <= mousedx;
       mouse_dy <= mousedy;
       mouse_btn <= mousebtn;
       mouse_port <= port;
       mouse_active <= 1'b1;
     end
-    
-    if(hidtype==2'b11) begin
+
+    if (hidtype == 2'b11) begin
       game_l[port] <= game_l_i;
       game_r[port] <= game_r_i;
       game_u[port] <= game_u_i;
@@ -268,7 +307,7 @@ always @(posedge clk) begin
 `ifdef YOSYS
       game_extra[port*4+3:port*4] <= game_extra_i;
 `else
-      if(port[0])
+      if (port[0])
         game_extra[7:4] <= game_extra_i;
       else
         game_extra[3:0] <= game_extra_i;
@@ -298,8 +337,8 @@ always @(posedge clk) begin
     full_report <= 1'b0;
   end
 
-  for(i=0;i<PORTS;++i) begin
-    if(reset || port_down[i]) begin
+  for(i = 0; i < PORTS; ++i) begin
+    if (reset || port_down[i]) begin
       game_u[i] <= 0;
       game_d[i] <= 0;
       game_l[i] <= 0;
@@ -315,12 +354,12 @@ always @(posedge clk) begin
   end
 end
 
-
 `ifdef JTAG_DEBUG
-
 wire [71:0] cap_d;
 wire [31:0] user_q;
+
 wire user_upd;
+
 assign cap_d[63:0] = dbg_hid_report;
 assign cap_d[69:64] = typ_next;
 assign cap_d[70] = full_report_i;
@@ -337,7 +376,7 @@ jcapture #(.capturewidth(72),.capturedepth(11)) cap (
 );
 
 always @(posedge clk) begin
-  if(user_upd)
+  if (user_upd)
     jtag_reset <= user_q[0];
 end
 `else

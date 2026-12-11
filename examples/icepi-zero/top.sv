@@ -56,7 +56,12 @@ module top (
         .game_l(game_l), .game_r(game_r), .game_u(game_u), .game_d(game_d),
         .game_a(game_a), .game_b(game_b), .game_x(game_x), .game_y(game_y),
         .game_sel(), .game_sta(), .game_extra(),
-        .dbg_hid_report()
+        .dbg_hid_report(),
+        .rom_b_addr(11'b0),
+        .rom_b_din(8'b0),
+        .rom_b_dout(),
+        .rom_b_en(1'b0),
+        .rom_b_we(1'b0)
     );
 
     // Show the current decoded input directly, without stretching or latching.

@@ -57,7 +57,7 @@ module hid #(
   input wire [PORTS-1:0] full_speed,
 
   input wire [$clog2(PORTS-1):0] port,
-  input wire [PORTS*3-1:0]       typ_next,
+  input wire [PORTS*3-1:0] typ_next,
 
   input wire       ukprdy,
   input wire       ukpstb,
@@ -72,11 +72,10 @@ module hid #(
   input wire [PORTS-1:0] connected
 );
 
-reg  [3:0] polling_interval;   // polling interval in ms
-reg [15:0] report_mask;        // bit mask which allows to selectively pick bytes from report
+reg  [3:0] polling_interval;  // polling interval in ms
+reg [15:0] report_mask;       // bit mask which allows to selectively pick bytes from report
 
-reg [7:0] dat  [0:7];          // data in last response (up to 8 bytes, wraps-around)
-// reg [7:0] regs [0:4];          // 0 (VID_L), 1 (VID_H), 2 (PID_L), 3 (PID_H), 4 (INTERFACE_CLASS), 5 (INTERFACE_SUBCLASS), 6 (INTERFACE_PROTOCOL), 7 (UNUSED)
+reg [7:0] dat [0:7];  // data in last response (up to 8 bytes, wraps-around)
 reg [3:0] rcvct;
 reg [2:0] dat_idx;
 reg [1:0] crc_tail;
@@ -85,8 +84,8 @@ reg [PORTS-1:0] connected_r;
 
 reg report_valid;
 
-reg [15:0] vidreg [PORTS-1:0];// = {regs[1], regs[0]};
-reg [15:0] pidreg [PORTS-1:0];// = {regs[3], regs[2]};
+reg [15:0] vidreg [PORTS-1:0];
+reg [15:0] pidreg [PORTS-1:0];
 
 // Assume standard AVR CDC + Keyboard firmware for Arduino/SparkFun VIDs.
 // HID uses IN endpoint 4 and report ID 2 followed by an eight-byte key report.

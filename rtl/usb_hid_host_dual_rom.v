@@ -11,10 +11,13 @@ module usb_hid_host_dual_rom #(
 
   input  wire [10:0] addrb,
   output reg   [7:0] doutb,
-  input  wire        enb
+  input  wire        enb,
+  input  wire  [7:0] dinb,
+  input  wire        web
 );
 
-reg [7:0] mem [0:2047];
+// Port A data is unspecified if both ports access the same address during a write.
+(* no_rw_check *) reg [7:0] mem [0:2047];
 
 initial
   $readmemh(MEMORY_FILE, mem);
@@ -24,8 +27,12 @@ always @(posedge clk)
     douta <= mem[addra];
 
 always @(posedge clk)
-  if (enb)
-    doutb <= mem[addrb];
+  if (enb) begin
+    if (web)
+      mem[addrb] <= dinb;
+    else
+      doutb <= mem[addrb];
+  end
 
 endmodule
 `default_nettype wire

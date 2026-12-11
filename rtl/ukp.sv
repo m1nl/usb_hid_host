@@ -27,12 +27,12 @@
 //   Added SETTYPE instruction to set keyboard/mouse/gamepad/x_input/arduino flags.
 
 // UKP command sequencer supports the folowing opcodes:
-// 
+//
 // xx00 0000 - NOP
-// 
+//
 // xx00 0001 - LDI      - load the next byte into the W register
 // xxxx 0010 - START    - begin a read transaction
-// xxxx 0011 - OUT4     - write 2 pairs of 4 bits to the p & m lines (allows writing single-ended values) 
+// xxxx 0011 - OUT4     - write 2 pairs of 4 bits to the p & m lines (allows writing single-ended values)
 // xxxx 0100 - unused
 // xxxx 0101 - HIZ      - disable drivers
 // xxxx 0110 - OUTB     - write 8 bits of differential data
@@ -204,7 +204,7 @@ for (p=0;p<PORTS;++p) begin : phyloop
   assign usb_dp_o[p] = up[p];
   assign usb_dm_o[p] = um[p];
   assign usb_oe[p]   = ug[p];
-  assign connerr[p] = (&conct[p]) && (di || connected[p]);  
+  assign connerr[p] = (&conct[p]) && (di || connected[p]);
 end
 
 integer i;
@@ -367,7 +367,7 @@ always @(*) begin
           pc_step = 4'd1;
         end
       end
-      S_B0: begin 
+      S_B0: begin
         state_next = S_OPCODE;
         pc_override = 1;
         pc_next    = {inst_high, inst, 3'b0};
@@ -553,7 +553,7 @@ always @(posedge clk) begin
             typ[port*3+2:port*3] <= inst[2:0]; // SETTYPE
 `else // For diamond compatibility - will need adjusting for more than 2 ports.
             if(port[0])
-              typ[5:3] <= inst[2:0];          
+              typ[5:3] <= inst[2:0];
             else
               typ[2:0] <= inst[2:0];
 `endif
@@ -678,7 +678,7 @@ always @(posedge clk) begin
         sadr <= sadr - 1;
     end
   end
-  
+
   for(tp=0;tp<PORTS;++tp) begin : timeoutloop
     if (reset | (&conct[tp])) begin
       conct[tp] <= 0;
@@ -686,7 +686,7 @@ always @(posedge clk) begin
       full_speed[tp] <= FULL_SPEED;
       ug[tp] <= 1'b1;
     end
-  end  
+  end
 end
 
 endmodule
