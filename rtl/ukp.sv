@@ -474,9 +474,10 @@ always @(posedge clk) begin
     if (!timeout && prescaler == 0)
       delay <= delay + 1;
 
-    // WDT (data byte valid or connected and NAK)
-    if (ukpstb || (connected[port] && nak))
-      conct[port] <= 1'b0;
+    // The branch flag nak persists across NEXTPORT. Only the PID sample
+    // belongs to the port that received the handshake.
+    if (ukpstb || (connected[port] && sample && bitaddr == 16 && data[3:0] == 4'ha))
+      conct[port] <= 0;
     else if (interval_frame)
       conct[port] <= conct[port] + 1;
 
