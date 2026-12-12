@@ -114,6 +114,42 @@ def interface(number, protocol, ep, alternate=0):
             7, 5, 0x80 | ep, 3, 8, 0, 4]
 
 
+def write_responses(work, responses):
+    response_image = [byte for reply in responses for byte in (len(reply), *reply)]
+    response_image += [255] * (4096 - len(response_image))
+    (work / "usb_responses.mem").write_text("".join(f"{byte:02x}\n" for byte in response_image))
+
+
+def check_set_address(work, image, labels):
+    entry = 0x7f0
+    program = image + [0] * (entry - len(image)) + EOP + [0x79, labels["initialise"] >> 3]
+    ack, nak, stall = [0xd2], [0x5a], [0x1e]
+    zlp = data_packet(0x4b, [])
+    setup = [[0x80, 0x2d, 0, 0x10], [0x80, *data_packet(0xc3, [0, 5, 1, 0, 0, 0, 0, 0])]]
+    for name, replies, success in [
+        ("ok", [ack, zlp], True),
+        ("empty DATA0", [ack, data_packet(0xc3, [])], True),
+        ("busy", [ack, nak, nak, zlp], True),
+        ("setup NAK", [nak], False),
+        ("setup STALL", [stall], False),
+        ("setup timeout", [[]], False),
+        ("status STALL", [ack, stall], False),
+        ("status timeout", [ack, []], False),
+        ("status ACK only", [ack, ack], False),
+        ("status payload", [ack, data_packet(0x4b, [1])], False),
+        ("long status payload", [ack, data_packet(0x4b, [1] * 16)], False),
+        ("busy then STALL", [ack, nak, stall], False),
+    ]:
+        write_responses(work, replies)
+        expected = setup + [[0x80, 0x69, 0, 0x10]] * (len(replies) - 1)
+        if success:
+            expected.append([0x80, *ack])
+        stop = labels["address_recovery" if success else "connerr"]
+        log = verify(work, program, expected, f"SET_ADDRESS {name}", "+enumerate_device",
+                     f"+entry={entry:x}", f"+stop_pc={stop:x}")
+        assert f"STOP {stop:03x}" in log, (name, log)
+
+
 def check_enumeration(work, image, labels, speed):
     scenarios = [
         ("combo with no matching VID/PID", interface(0, 1, 1) + interface(1, 2, 2),
@@ -215,9 +251,7 @@ def check_enumeration(work, image, labels, speed):
             endpoints = endpoints[len(payloads):]
         for endpoint in endpoints:
             exchange(token(endpoint), nak)
-        response_image = [byte for reply in responses for byte in (len(reply), *reply)]
-        response_image += [255] * (4096 - len(response_image))
-        (work / "usb_responses.mem").write_text("".join(f"{byte:02x}\n" for byte in response_image))
+        write_responses(work, responses)
         log = verify(work, program, expected, name, "+enumerate_device", f"+entry={entry:x}")
         if name == "combo with no matching VID/PID":
             reports = [line for line in log.splitlines() if line.startswith("REPORT ")]
@@ -241,6 +275,8 @@ def main():
             run(["iverilog", "-g2012", "-s", "tx_tb", f"-Ptx_tb.FULL_SPEED={speed}", "-o", "tx.vvp",
                  ROOT / "rtl/ukp.sv", ROOT / "rtl/hid.sv", ROOT / "rtl/usb_hid_host_rom.v", ROOT / "tb/ukp_tx_tb.sv"], cwd=work)
             check_transmission(work, image, labels)
+            check_set_address(work, image, labels)
+            print(f"PASS SET_ADDRESS at FULL_SPEED={speed}")
             check_enumeration(work, image, labels, speed)
             program = image.copy()
             program[:3] = [CALL, labels["doresetwithkeepalive"] >> 3, WAIT]

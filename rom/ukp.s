@@ -195,13 +195,17 @@ initialise:
 ; SET_ADDRESS (0, 1)
     call setup_frame00
     call set_address
+    bnak connerr          ; retry enumeration if SETUP failed
+    bstall connerr
 
-; IN(0,0), ACK()
+; Stay at address zero until the device returns an empty status packet.
 wait_set_address:
     call frame
     call in00
-    call rcvdt
-    bnak wait_set_address
+    ldi 64
+    call rcv_status
+    bnak wait_set_address ; check NAK before the empty-packet failure flag
+    bstall connerr        ; STALL, timeout or malformed status: do not ACK
     call sendack
 
 ; Three frames including setup_frame10 span six half-ms boundaries.

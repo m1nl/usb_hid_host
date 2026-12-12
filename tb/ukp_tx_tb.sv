@@ -26,6 +26,7 @@ module tx_tb #(
   integer        packets;
   integer        address;
   integer        entry;
+  integer        stop_pc = -1;
   integer        recovery_start;
   integer        recovery_end;
   integer        recovery_cycles;
@@ -211,6 +212,15 @@ module tx_tb #(
       .en  (rom_en)
   );
 
+  // Check the branch destination as well as the actual transmitted packets.
+  initial begin
+    if ($value$plusargs("stop_pc=%h", stop_pc)) begin
+      wait (!reset && dut.state == 0 && dut.pc == stop_pc);
+      $display("STOP %h", dut.pc);
+      $finish;
+    end
+  end
+
   initial begin
     recovery_test    = $value$plusargs("recovery_start=%h", recovery_start);
     enumerate_device = $test$plusargs("enumerate_device");
@@ -261,7 +271,7 @@ module tx_tb #(
           bytes      = 0;
           sof_packet = 0;
           tracking   = 0;
-          if (packet == packets) $finish;
+          if (packet == packets && stop_pc < 0) $finish;
         end
         ones        = 0;
         previous_dp = FULL_SPEED;

@@ -216,19 +216,23 @@ Address  Code    Source
 ; SET_ADDRESS (0, 1)
 0118    08 a9 (548)      call setup_frame00
 011a    08 50 (280)      call set_address
+011c    29 41 (208)      bnak connerr          ; retry enumeration if SETUP failed
+011e    39 41 (208)      bstall connerr
 
-; IN(0,0), ACK()
-011c    0 0 0 0
+; Stay at address zero until the device returns an empty status packet.
+0120
 0120              wait_set_address:
 0120    08 98 (4c0)      call frame
 0122    08 7d (3e8)      call in00
-0124    08 6b (358)      call rcvdt
-0126    29 24 (120)      bnak wait_set_address
-0128    08 97 (4b8)      call sendack
+0124    01 40         ldi 64
+0126    08 6e (370)      call rcv_status
+0128    29 24 (120)      bnak wait_set_address ; check NAK before the empty-packet failure flag
+012a    39 41 (208)      bstall connerr        ; STALL, timeout or malformed status: do not ACK
+012c    08 97 (4b8)      call sendack
 
 ; Three frames including setup_frame10 span six half-ms boundaries.
 ; Even a partial first slot leaves at least 2.5 ms after the status ACK.
-012a    0 0 0 0 0 0
+012e    0 0
 0130              address_recovery:
 0130    08 98 (4c0)      call frame
 0132    08 98 (4c0)      call frame
