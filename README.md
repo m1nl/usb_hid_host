@@ -136,7 +136,9 @@ The UKP instruction ROM has 2,048 byte-wide entries and an 11-bit address. Each 
 
 `SAVE` copies a received byte into addresses 0–4. `LOAD` reads those registers back into W. Addresses 0–3 hold VID and PID in little-endian order, and address 4 holds a temporary descriptor byte. `LOAD 5` reads the current port's type. `SAVE 5` writes the port's gamepad profile from W (0 generic, 1 8BitDo Micro, 2 8BitDo D-Input, 3 X-Input, 4 SpeedLink). Addresses 6 and 7 hold the low and high bytes of the port's report mask. `SAVE` writes those bytes from W and `LOAD` reads them back. `OUTR` can serialize W, interrupt token fields with computed CRC5, and the CRC16 bytes for `SET_PROTOCOL`.
 
-The microcode completes descriptor control reads with OUT status, uses SOF or low-speed keep-alive traffic while scheduling transfers, and allows at least 2 ms after the SET_ADDRESS status stage before sending the next setup to the new address. X-Input devices follow a device-specific initialization path.
+The scheduler alternates ports every 0.5 ms. During enumeration and polling, each active port receives a full-speed SOF or a low-speed keep-alive every 1 ms. The SOF frame number stays at zero.
+
+The microcode completes descriptor control reads with OUT status and allows at least 2.5 ms after the SET_ADDRESS status stage before sending the next setup to the new address. X-Input devices follow a device-specific initialization path.
 
 Regenerate the listing, hex memory image, and raw binary after editing `ukp.s`:
 

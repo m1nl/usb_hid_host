@@ -252,8 +252,7 @@ module tx_tb #(
       #1;
       if (dut.insth[3:0] == 3 && (!tracking || dp[0] == dm[0])) begin
         if (tracking) begin
-          if (!sof_packet && $time - last_tick != (FULL_SPEED ? 50 : 80))
-            $fatal(1, "Gap before EOP in packet %0d", packet);
+          if ($time - last_tick != (FULL_SPEED ? 50 : 80)) $fatal(1, "Gap before EOP in packet %0d", packet);
           if (ones == 6) $fatal(1, "Missing stuffed bit before EOP in packet %0d", packet);
           if (bits != 0) $fatal(1, "Packet %0d ended on bit %0d of a byte", packet, bits);
           if (sof_packet) $write("SOF");

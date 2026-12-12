@@ -9,7 +9,6 @@ class UsbLineDriver:
     K = (0, 1)
     SE0 = (0, 0)
     SYNC = 0x80
-    SOF = 0xA5
 
     def __init__(self, dut):
         self.dut = dut
@@ -80,8 +79,7 @@ class UsbLineDriver:
             await self.bit_times(1)
 
         assert len(packet) >= 2 and packet[0] == self.SYNC, packet.hex(" ")
-        # The core can hold the final SOF bit for an extra bit time before SE0.
-        assert count == 0 or (len(packet) == 4 and packet[1] == self.SOF and count == 1 and byte == 1), packet.hex(" ")
+        assert count == 0, packet.hex(" ")
         while self.dut.usb_oe.value:
             await FallingEdge(self.clk)
         return bytes(packet[1:])

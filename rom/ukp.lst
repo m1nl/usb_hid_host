@@ -19,22 +19,22 @@ Address  Code    Source
 ; SPDX-License-Identifier: Apache-2.0
 ; ---------------------------------------------------------------------------
 
-0000    
+0000
 0000              cstart:
 ; ---- start with high impedance
 0000    05            hiz
 
 ; ---- set interrupt transfer interval
-0001    08 ac (560)  	call getpollinterval
+0001    08 ab (558)  	call getpollinterval
 
-0003    0 0 0 0 0 
+0003    0 0 0 0 0
 0008              cstart2:
 0008    10        	nextport
 0009    0e            wait
 
-000a    19 37 (1b8)      bc connected
+000a    19 36 (1b0)      bc connected
 
-000c    0 0 0 0 
+000c    0 0 0 0
 0010              -- disconnected:
 0010    31 00     	settype 0
 0012    11 00     	setconnect 0           ; disconnected, reset watchdog
@@ -42,7 +42,7 @@ Address  Code    Source
 ; ---- wait 200ms after device attached
 
 0016    01 c8         ldi 200
-0018    
+0018
 0018              .disconnectedwait:
 0018    08 09 (48)      call waitwithkeepalive
 001a    08 09 (48)      call waitwithkeepalive
@@ -53,11 +53,11 @@ Address  Code    Source
 
 
 ; Reset one port while keeping the other supplied with SoF / keepalive
-0023    0 0 0 0 0 
+0023    0 0 0 0 0
 0028              doresetwithkeepalive:
 0028    03 00     	out4 0x00
 002a    01 14     	ldi 20
-002c    0 0 0 0 
+002c    0 0 0 0
 0030              .resetloop1:
 0030    08 09 (48)  	call waitwithkeepalive ; Must call once per port
 0032    08 09 (48)  	call waitwithkeepalive
@@ -67,48 +67,47 @@ Address  Code    Source
 0037    05        	hiz
 
 0038    01 28     	ldi 40
-003a    0 0 0 0 0 0 
+003a    0 0 0 0 0 0
 0040              .resetloop2:
-0040    0e        	wait
-0041    08 99 (4c8)  	call frame
-0043    0b        	dec
-0044    49 08 (40)  	bnz .resetloop2
-0046    07        	ret
+0040    08 98 (4c0)  	call frame
+0042    0b        	dec
+0043    49 08 (40)  	bnz .resetloop2
+0045    07        	ret
 
-0047    0 
+0046    0 0
 0048              waitwithkeepalive:
 0048    10        	nextport
 0049    0e        	wait
-004a    19 9a (4d0)  	bc sof
+004a    19 99 (4c8)  	bc sof
 004c    07        	ret
 
-004d    0 0 0 
+004d    0 0 0
 0050              enumerate:
 ; ---- enumeration sequence
 
 ; GET_DESCRIPTOR (Device, 0)
-0050    08 aa (550)      call setup_frame00
-0052    08 49 (248)      call get_device
+0050    08 a9 (548)      call setup_frame00
+0052    08 48 (240)      call get_device
 0054    01 80         ldi 128               ; receive 16 bytes of data from device
 0056    02            start                 ; mark start of read transaction
 
 ; IN(0,0), ACK(), device descriptor
-0057    08 a6 (530)      call read_control00
+0057    08 a5 (528)      call read_control00
 ; the buffer wraps, start reading from byte 8
 0059    0c 0 0        save 0 0              ; idVendor lsb
 005c    0c 1 1        save 1 1              ; idVendor msb
 005f    0c 2 2        save 2 2              ; idProduct lsb
 0062    0c 3 3        save 3 3              ; idProduct msb
-0065    08 43 (218)      call status_read00    ; complete control read after saving descriptor bytes
+0065    08 42 (210)      call status_read00    ; complete control read after saving descriptor bytes
 
 ; GET_DESCRIPTOR (Configuration, 0)
-0067    08 aa (550)      call setup_frame00
-0069    08 4d (268)      call get_config
+0067    08 a9 (548)      call setup_frame00
+0069    08 4c (260)      call get_config
 006b    01 90         ldi 144               ; receive up to 18 bytes of data from device
 006d    02            start                 ; mark start of read transaction
 
 ; IN(0,0), ACK(), configuration descriptor
-006e    08 a6 (530)      call read_control00
+006e    08 a5 (528)      call read_control00
 ; the buffer wraps, start reading from byte 14
 ;    save 4 6               ; interface class
 ;    save 5 7               ; interface sub-class
@@ -116,7 +115,7 @@ Address  Code    Source
 ; (instead of saving these permanently, we save them one at a time to reg 4, then load and compare.)
 
 ; Figure out the HID type, if any
-0070    
+0070
 0070              .classify:
 0070    0c 4 6        save 4 6               ; interface class
 0073    31 00     	settype 0x0 ; clear the type to start with
@@ -140,12 +139,12 @@ Address  Code    Source
 0093    59 14 (a0)  	bz .isxinput
 0095    21 80     	sub 0x80
 0097    49 22 (110)  	bnz .continue
-0099    0 0 0 0 0 0 0 
+0099    0 0 0 0 0 0 0
 00a0              .isxinput:
 00a0    31 07     	settype 0x7  ;  Gamepad with x_input
 00a2    79 22 (110)  	bjmp .continue
 
-00a4    0 0 0 0 
+00a4    0 0 0 0
 00a8              .type03:
 ;    {8'h03, 8'h01, 8'h01}: if (KEYBOARD_SUPPORT) typ_next = 1;  // keyboard
 ;    {8'h03, 8'h01, 8'hzz}: if (MOUSE_SUPPORT)    typ_next = 2;  // mouse
@@ -160,17 +159,17 @@ Address  Code    Source
 00b7    31 01     	settype 0x01 ; regular keyboard
 00b9    79 22 (110)  	bjmp .continue
 
-00bb    0 0 0 0 0 
+00bb    0 0 0 0 0
 00c0              .mouse:
 00c0    31 02     	settype 0x02 ; mouse
 00c2    79 22 (110)  	bjmp .continue
 
-00c4    0 0 0 0 
+00c4    0 0 0 0
 00c8              .gamepad:
 00c8    31 03     	settype 0x03 ; regular gamepad
 00ca    79 22 (110)  	bjmp .continue
 
-00cc    0 0 0 0 
+00cc    0 0 0 0
 00d0              .typearduino:
 ; Detect the standard CDC + Keyboard layout for Arduino and SparkFun VIDs.
 00d0    0f 4      	load 4
@@ -186,7 +185,7 @@ Address  Code    Source
 00e5    49 22 (110)  	bnz .continue
 00e7    79 20 (100)  	bjmp .arduino_keyboard
 
-00e9    0 0 0 0 0 0 0 
+00e9    0 0 0 0 0 0 0
 00f0              .typearduino2:
 00f0    0f 1      	load 1
 00f2    21 1b     	sub 0x1b
@@ -194,7 +193,7 @@ Address  Code    Source
 00f6    0f 0      	load 0
 00f8    21 4f     	sub 0x4f
 00fa    49 22 (110)  	bnz .continue
-00fc    0 0 0 0 
+00fc    0 0 0 0
 0100              .arduino_keyboard:
 0100    31 05         settype 0x05
 0102    01 fe         ldi 0xfe
@@ -202,9 +201,9 @@ Address  Code    Source
 0107    01 01         ldi 0x01
 0109    0c 7 0        save 7 0
 
-010c    0 0 0 0 
+010c    0 0 0 0
 0110              .continue:
-0110    08 43 (218)      call status_read00    ; complete control read before the next reset/request
+0110    08 42 (210)      call status_read00    ; complete control read before the next reset/request
 ; if the device is unsupported or DFU, go to start to make it timeout
 0112    0f 5          load 5
 0114    59 00 (00)      bz cstart
@@ -212,897 +211,905 @@ Address  Code    Source
 ; ---- initialization sequence
 0116    08 05 (28)      call doresetwithkeepalive            ; reset device again
 
-0118    
+0118
 0118              initialise:
 ; SET_ADDRESS (0, 1)
-0118    08 aa (550)      call setup_frame00
-011a    08 51 (288)      call set_address
+0118    08 a9 (548)      call setup_frame00
+011a    08 50 (280)      call set_address
 
 ; IN(0,0), ACK()
-011c    0 0 0 0 
+011c    0 0 0 0
 0120              wait_set_address:
-0120    08 99 (4c8)      call frame
-0122    08 7e (3f0)      call in00
-0124    08 6c (360)      call rcvdt
+0120    08 98 (4c0)      call frame
+0122    08 7d (3e8)      call in00
+0124    08 6b (358)      call rcvdt
 0126    29 24 (120)      bnak wait_set_address
-0128    08 98 (4c0)      call sendack
+0128    08 97 (4b8)      call sendack
 
-; SET_ADDRESS recovery: the two-port scheduler ticks every 0.5ms.
-; Cross five timer boundaries including SET_CONFIGURATION's wait below.
-; The first wait may be partial, leaving at least 2ms after the status ACK.
-012a    0 0 0 0 0 0 
+; Three frames including setup_frame10 span six half-ms boundaries.
+; Even a partial first slot leaves at least 2.5 ms after the status ACK.
+012a    0 0 0 0 0 0
 0130              address_recovery:
-0130    08 99 (4c8)      call frame
-0132    08 99 (4c8)      call frame
-0134    08 99 (4c8)      call frame
-0136    08 99 (4c8)      call frame
+0130    08 98 (4c0)      call frame
+0132    08 98 (4c0)      call frame
 
 ; SET_CONFIGURATION (1, 1)
-0138    08 ab (558)      call setup_frame10
-013a    08 55 (2a8)      call set_config
+0134    08 aa (550)      call setup_frame10
+0136    08 54 (2a0)      call set_config
 
 ; IN(1,0), ACK()
-013c    01 40         ldi 64
-013e    08 a0 (500)      call control_in10
-0140    39 42 (210)      bstall connerr        ; mandatory configuration request
-0142    08 bf (5f8)      call configure_gamepad
+0138    01 40         ldi 64
+013a    08 9f (4f8)      call control_in10
+013c    39 41 (208)      bstall connerr        ; mandatory configuration request
+013e    08 be (5f0)      call configure_gamepad
 
 ; skip HID initialization for Xbox 360-compatbile controllers
-0144    0f 5          load 5
-0146    21 07         sub 0x7 ; gamepad with xinput?
-0148    59 33 (198)      bz xinput_init
+0140    0f 5          load 5
+0142    21 07         sub 0x7 ; gamepad with xinput?
+0144    59 32 (190)      bz xinput_init
 
 ; SET_IDLE (1, 0)
-014a    08 ab (558)      call setup_frame10
-014c    08 59 (2c8)      call set_idle
+0146    08 aa (550)      call setup_frame10
+0148    08 58 (2c0)      call set_idle
 
 ; IN(1,0), ACK()
-014e    01 40         ldi 64
-0150    08 a0 (500)      call control_in10
+014a    01 40         ldi 64
+014c    08 9f (4f8)      call control_in10
 
 
 ; Read the first nine report-descriptor bytes; contents remain unused.
 ; GET_DESCRIPTOR (HID, 1, 0)
-0152    08 ab (558)      call setup_frame10
-0154    08 61 (308)      call get_hid_report
-0156    01 48         ldi 72                ; receive 9 bytes of data from device
-0158    02            start                 ; mark start of read transaction
+014e    08 aa (550)      call setup_frame10
+0150    08 60 (300)      call get_hid_report
+0152    01 48         ldi 72                ; receive 9 bytes of data from device
+0154    02            start                 ; mark start of read transaction
 ;
 ; IN(1,0), ACK() - read but ignore contents
-0159    0 0 0 0 0 0 0 
-0160              read_get_hid_report:
-0160    08 a0 (500)      call control_in10
-0162    39 2d (168)      bstall get_hid_report_ready
-0164    49 2c (160)      bnz read_get_hid_report
-0166    08 46 (230)      call status_read10
-0168    
-0168              get_hid_report_ready:
+0155    0 0 0
+0158              read_get_hid_report:
+0158    08 9f (4f8)      call control_in10
+015a    39 2c (160)      bstall get_hid_report_ready
+015c    49 2b (158)      bnz read_get_hid_report
+015e    08 45 (228)      call status_read10
+0160
+0160              get_hid_report_ready:
 
 
 ; SET_PROTOCOL(boot), interface 0.
-0168    08 ab (558)      call setup_frame10
-016a    01 00         ldi 0
-016c    08 5d (2e8)      call set_protocol
+0160    08 aa (550)      call setup_frame10
+0162    01 00         ldi 0
+0164    08 5c (2e0)      call set_protocol
 
 ; IN(1,0), ACK()
-016e    01 40         ldi 64
-0170    08 a0 (500)      call control_in10
+0166    01 40         ldi 64
+0168    08 9f (4f8)      call control_in10
 
 ; Try the conventional mouse interface after initializing a boot keyboard.
 ; A failed probe leaves endpoint 1 active as a keyboard.
-0172    39 36 (1b0)      bstall init_finished
-0174    0f 5          load 5
-0176    21 01         sub 1
-0178    49 36 (1b0)      bnz init_finished
-017a    08 b8 (5c0)      call legacy_composite  ; keep the TMK report mask and Pi-top media polling
-017c    59 36 (1b0)      bz init_finished
-017e    08 ab (558)      call setup_frame10
-0180    01 01         ldi 1
-0182    08 5d (2e8)      call set_protocol
-0184    29 36 (1b0)      bnak init_finished
-0186    39 36 (1b0)      bstall init_finished
-0188    01 03         ldi 3
-018a    08 a3 (518)      call boot_mouse_status
-018c    29 36 (1b0)      bnak init_finished
-018e    39 36 (1b0)      bstall init_finished
-0190    31 04         settype 4             ; boot combo, idle between poll pairs
-0192    79 36 (1b0)      bjmp init_finished
+016a    39 35 (1a8)      bstall init_finished
+016c    0f 5          load 5
+016e    21 01         sub 1
+0170    49 35 (1a8)      bnz init_finished
+0172    08 b7 (5b8)      call legacy_composite  ; keep the TMK report mask and Pi-top media polling
+0174    59 35 (1a8)      bz init_finished
+0176    08 aa (550)      call setup_frame10
+0178    01 01         ldi 1
+017a    08 5c (2e0)      call set_protocol
+017c    29 35 (1a8)      bnak init_finished
+017e    39 35 (1a8)      bstall init_finished
+0180    01 03         ldi 3
+0182    08 a2 (510)      call boot_mouse_status
+0184    29 35 (1a8)      bnak init_finished
+0186    39 35 (1a8)      bstall init_finished
+0188    31 04         settype 4             ; boot combo, idle between poll pairs
+018a    79 35 (1a8)      bjmp init_finished
 
-0194    0 0 0 0 
-0198              xinput_init:
+018c    0 0 0 0
+0190              xinput_init:
 ; huge thanks to Jakob
 ; ref: https://jakob.space/blog/sorry-guys-i-have-to-troubleshoot-my-usb-drivers-before-i-can-play.html
 ; XINPUT_LED (1)
-0198    08 99 (4c8)      call frame
-019a    08 75 (3a8)      call out1x
-019c    08 65 (328)      call xinput_led
+0190    08 98 (4c0)      call frame
+0192    08 74 (3a0)      call out1x
+0194    08 64 (320)      call xinput_led
 
 ; some third-party controllers Xbox 360-style controllers
 ; require this message to finish initialization
 ; ref: linux/drivers/input/joystick/xpad.c
 ; XINPUT_INIT (1)
-019e    08 ab (558)      call setup_frame10
-01a0    08 68 (340)      call xinput_magic
-01a2    01 a0         ldi 160               ; receive 20 bytes of data from device
-01a4    02            start                 ; mark start of read transaction
+0196    08 aa (550)      call setup_frame10
+0198    08 67 (338)      call xinput_magic
+019a    01 a0         ldi 160               ; receive 20 bytes of data from device
+019c    02            start                 ; mark start of read transaction
 
 ; IN(1,0), ACK() - read but ignore contents
-01a5    0 0 0 
-01a8              read_xinput_magic:
-01a8    08 a0 (500)      call control_in10
-01aa    39 36 (1b0)      bstall xinput_magic_ready
-01ac    49 35 (1a8)      bnz read_xinput_magic
+019d    0 0 0
+01a0              read_xinput_magic:
+01a0    08 9f (4f8)      call control_in10
+01a2    39 35 (1a8)      bstall xinput_magic_ready
+01a4    49 34 (1a0)      bnz read_xinput_magic
 
 
-01ae    0 0 
-01b0              xinput_magic_ready:
+01a6    0 0
+01a8              xinput_magic_ready:
 
 ; ---- initialization finished
-01b0    
-01b0              init_finished:
-01b0    11 01         setconnect 1          ; connected
-01b2    79 00 (00)      bjmp cstart
+01a8
+01a8              init_finished:
+01a8    11 01         setconnect 1          ; connected
+01aa    79 00 (00)      bjmp cstart
 
 ; ---- interrupt polling
-01b4    0 0 0 0 
-01b8              connected:
-01b8    08 9a (4d0)      call sof
-01ba    0b            dec
-01bb    49 01 (08)      bnz cstart2
-01bd    0f 5          load 5
-01bf    21 04         sub 4
-01c1    59 3b (1d8)      bz poll_boot_combo
-01c3    02            start                 ; mark start of read transaction
-01c4    08 82 (410)      call in1x
-01c6    01 80         ldi 128
-01c8    08 6d (368)      call rcvdt2
-01ca    29 00 (00)      bnak cstart
-01cc    39 00 (00)      bstall cstart
-01ce    08 98 (4c0)      call sendack
-01d0    79 00 (00)      bjmp cstart
+01ac    0 0 0 0
+01b0              connected:
+01b0    08 99 (4c8)      call sof
+01b2    0b            dec
+01b3    49 01 (08)      bnz cstart2
+01b5    0f 5          load 5
+01b7    21 04         sub 4
+01b9    59 3a (1d0)      bz poll_boot_combo
+01bb    02            start                 ; mark start of read transaction
+01bc    08 81 (408)      call in1x
+01be    01 80         ldi 128
+01c0    08 6c (360)      call rcvdt2
+01c2    29 00 (00)      bnak cstart
+01c4    39 00 (00)      bstall cstart
+01c6    08 97 (4b8)      call sendack
+01c8    79 00 (00)      bjmp cstart
 
 ; Use the ordinary type while each report is decoded. Type 4 remembers
 ; that both endpoints are enabled while the shared sequencer is elsewhere.
-01d2    0 0 0 0 0 0 
-01d8              poll_boot_combo:
-01d8    31 01         settype 1
-01da    02            start
-01db    01 01         ldi 1
-01dd    08 96 (4b0)      call in1x_selected
-01df    08 3e (1f0)      call read_interrupt
-01e1    31 02         settype 2
-01e3    02            start
-01e4    01 02         ldi 2
-01e6    08 96 (4b0)      call in1x_selected
-01e8    08 3e (1f0)      call read_interrupt
-01ea    31 04         settype 4
-01ec    79 00 (00)      bjmp cstart
+01ca    0 0 0 0 0 0
+01d0              poll_boot_combo:
+01d0    31 01         settype 1
+01d2    02            start
+01d3    01 01         ldi 1
+01d5    08 95 (4a8)      call in1x_selected
+01d7    08 3d (1e8)      call read_interrupt
+01d9    31 02         settype 2
+01db    02            start
+01dc    01 02         ldi 2
+01de    08 95 (4a8)      call in1x_selected
+01e0    08 3d (1e8)      call read_interrupt
+01e2    31 04         settype 4
+01e4    79 00 (00)      bjmp cstart
 
-01ee    0 0 
-01f0              read_interrupt:
-01f0    01 80         ldi 128               ; receive up to 16 bytes of HID report
-01f2    0d            in
-01f3    0 0 0 0 0 
-01f8              interrupt_eop:
-01f8    05            hiz
-01f9    09 3f (1f8)      be interrupt_eop
-01fb    05            hiz
-01fc    29 41 (208)      bnak interrupt_done
-01fe    39 41 (208)      bstall interrupt_done
-0200    79 98 (4c0)      bjmp sendack
-0202    0 0 0 0 0 0 
-0208              interrupt_done:
-0208    07            ret
+01e6    0 0
+01e8              read_interrupt:
+01e8    01 80         ldi 128               ; receive up to 16 bytes of HID report
+01ea    0d            in
+01eb    0 0 0 0 0
+01f0              interrupt_eop:
+01f0    05            hiz
+01f1    09 3e (1f0)      be interrupt_eop
+01f3    05            hiz
+01f4    29 40 (200)      bnak interrupt_done
+01f6    39 40 (200)      bstall interrupt_done
+01f8    79 97 (4b8)      bjmp sendack
+01fa    0 0 0 0 0 0
+0200              interrupt_done:
+0200    07            ret
 
 ; ---- disconnect and jump start
-0209    0 0 0 0 0 0 0 
-0210              connerr:
-0210    11 00         setconnect 0          ; disconnected
-0212    31 00         settype 0
-0214    79 00 (00)      bjmp cstart
+0201    0 0 0 0 0 0 0
+0208              connerr:
+0208    11 00         setconnect 0          ; disconnected
+020a    31 00         settype 0
+020c    79 00 (00)      bjmp cstart
 
 ; OUT status stage for control reads made before SET_ADDRESS.
 ; Descriptor bytes must be saved first: receiving can change the report buffer.
 ; Keep calls at most two deep, matching the UKP return stack.
-0216    0 0 
-0218              status_read00:
-0218    08 99 (4c8)      call frame
-021a    06 80         outb 0x80             ; SYNC
-021c    06 e1         outb 0xe1             ; PID=OUT
-021e    06 00         outb 0x00             ; ADDR:ENDP=0:0
-0220    06 10         outb 0x10             ; + CRC5
-0222    03 03         out4 0x03             ; EOP
-0224    05            hiz
-0225    08 a8 (540)      call status_zlp
-0227    29 43 (218)      bnak status_read00    ; busy: retry the same DATA1 status transaction
-0229    39 42 (210)      bstall connerr        ; STALL or receive timeout: restart enumeration
-022b    07            ret
+020e    0 0
+0210              status_read00:
+0210    08 98 (4c0)      call frame
+0212    06 80         outb 0x80             ; SYNC
+0214    06 e1         outb 0xe1             ; PID=OUT
+0216    06 00         outb 0x00             ; ADDR:ENDP=0:0
+0218    06 10         outb 0x10             ; + CRC5
+021a    03 03         out4 0x03             ; EOP
+021c    05            hiz
+021d    08 a7 (538)      call status_zlp
+021f    29 42 (210)      bnak status_read00    ; busy: retry the same DATA1 status transaction
+0221    39 41 (208)      bstall connerr        ; STALL or receive timeout: restart enumeration
+0223    07            ret
 
-022c    0 0 0 0 
-0230              status_read10:
-0230    08 99 (4c8)      call frame
-0232    06 80         outb 0x80             ; SYNC
-0234    06 e1         outb 0xe1             ; PID=OUT
-0236    06 01         outb 0x01             ; ADDR:ENDP=1:0
-0238    06 e8         outb 0xe8             ; + CRC5
-023a    03 03         out4 0x03             ; EOP
-023c    05            hiz
-023d    08 a8 (540)      call status_zlp
-023f    29 46 (230)      bnak status_read10    ; busy: retry the same DATA1 status transaction
-0241    39 42 (210)      bstall connerr        ; STALL or receive timeout: restart enumeration
-0243    07            ret
-0244    0 0 0 0 
-0248              get_device:               ; get device descriptor of (0,0)  get device descriptor of (0,0)
-0248    06 80         outb 0x80             ; SYNC
-024a    06 c3         outb 0xc3             ; PID=DATA0
-024c    06 80         outb 0x80             ; bmRequestType=80
-024e    06 06         outb 0x06             ; bRequest=6 (Get_Descriptor)
-0250    06 00         outb 0x00             ; Desc Index=0
-0252    06 01         outb 0x01             ; Desc Type=1 (device)
-0254    06 00         outb 0x00             ; Language ID=0
-0256    06 00         outb 0x00             ;
-0258    06 10         outb 0x10             ; wLength=16
-025a    06 00         outb 0x00
-025c    06 e1         outb 0xe1             ; CRC16
-025e    06 94         outb 0x94
-0260    03 03         out4 0x03             ; EOP
-0262    05            hiz
-0263    79 6c (360)      bjmp rcvdt
+0224    0 0 0 0
+0228              status_read10:
+0228    08 98 (4c0)      call frame
+022a    06 80         outb 0x80             ; SYNC
+022c    06 e1         outb 0xe1             ; PID=OUT
+022e    06 01         outb 0x01             ; ADDR:ENDP=1:0
+0230    06 e8         outb 0xe8             ; + CRC5
+0232    03 03         out4 0x03             ; EOP
+0234    05            hiz
+0235    08 a7 (538)      call status_zlp
+0237    29 45 (228)      bnak status_read10    ; busy: retry the same DATA1 status transaction
+0239    39 41 (208)      bstall connerr        ; STALL or receive timeout: restart enumeration
+023b    07            ret
+023c    0 0 0 0
+0240              get_device:               ; get device descriptor of (0,0)  get device descriptor of (0,0)
+0240    06 80         outb 0x80             ; SYNC
+0242    06 c3         outb 0xc3             ; PID=DATA0
+0244    06 80         outb 0x80             ; bmRequestType=80
+0246    06 06         outb 0x06             ; bRequest=6 (Get_Descriptor)
+0248    06 00         outb 0x00             ; Desc Index=0
+024a    06 01         outb 0x01             ; Desc Type=1 (device)
+024c    06 00         outb 0x00             ; Language ID=0
+024e    06 00         outb 0x00             ;
+0250    06 10         outb 0x10             ; wLength=16
+0252    06 00         outb 0x00
+0254    06 e1         outb 0xe1             ; CRC16
+0256    06 94         outb 0x94
+0258    03 03         out4 0x03             ; EOP
+025a    05            hiz
+025b    79 6b (358)      bjmp rcvdt
 
-0265    0 0 0 
-0268              get_config:               ; get config descriptor of (0,0)  get config descriptor of (0,0)
-0268    06 80         outb 0x80             ; SYNC
-026a    06 c3         outb 0xc3             ; PID=DATA0
-026c    06 80         outb 0x80             ; bmRequestType=0
-026e    06 06         outb 0x06             ; bRequest=6 (Get_Descriptor)
-0270    06 00         outb 0x00             ; Desc Index=0
-0272    06 02         outb 0x02             ; Desc Type=2 (configuration)
-0274    06 00         outb 0x00             ; Language ID=0
-0276    06 00         outb 0x00             ;
-0278    06 12         outb 0x12             ; wLength=18
-027a    06 00         outb 0x00
-027c    06 a4         outb 0xa4             ; CRC16
-027e    06 f4         outb 0xf4
-0280    03 03         out4 0x03             ; EOP
-0282    05            hiz
-0283    79 6c (360)      bjmp rcvdt
+025d    0 0 0
+0260              get_config:               ; get config descriptor of (0,0)  get config descriptor of (0,0)
+0260    06 80         outb 0x80             ; SYNC
+0262    06 c3         outb 0xc3             ; PID=DATA0
+0264    06 80         outb 0x80             ; bmRequestType=0
+0266    06 06         outb 0x06             ; bRequest=6 (Get_Descriptor)
+0268    06 00         outb 0x00             ; Desc Index=0
+026a    06 02         outb 0x02             ; Desc Type=2 (configuration)
+026c    06 00         outb 0x00             ; Language ID=0
+026e    06 00         outb 0x00             ;
+0270    06 12         outb 0x12             ; wLength=18
+0272    06 00         outb 0x00
+0274    06 a4         outb 0xa4             ; CRC16
+0276    06 f4         outb 0xf4
+0278    03 03         out4 0x03             ; EOP
+027a    05            hiz
+027b    79 6b (358)      bjmp rcvdt
 
-0285    0 0 0 
-0288              set_address:              ; set address of device 0 to 1  set address of device 0 to 1
-0288    06 80         outb 0x80
-028a    06 c3         outb 0xc3
+027d    0 0 0
+0280              set_address:              ; set address of device 0 to 1  set address of device 0 to 1
+0280    06 80         outb 0x80
+0282    06 c3         outb 0xc3
+0284    06 00         outb 0x00
+0286    06 05         outb 0x05
+0288    06 01         outb 0x01
+028a    06 00         outb 0x00
 028c    06 00         outb 0x00
-028e    06 05         outb 0x05
-0290    06 01         outb 0x01
+028e    06 00         outb 0x00
+0290    06 00         outb 0x00
 0292    06 00         outb 0x00
-0294    06 00         outb 0x00
-0296    06 00         outb 0x00
-0298    06 00         outb 0x00
-029a    06 00         outb 0x00
-029c    06 eb         outb 0xeb
-029e    06 25         outb 0x25
-02a0    03 03         out4 0x03
-02a2    05            hiz
-02a3    79 6c (360)      bjmp rcvdt
+0294    06 eb         outb 0xeb
+0296    06 25         outb 0x25
+0298    03 03         out4 0x03
+029a    05            hiz
+029b    79 6b (358)      bjmp rcvdt
 
-02a5    0 0 0 
-02a8              set_config:               ; set active configuration of device 1 to 1 (default config)  set active configuration of device 1 to 1 (default config)
-02a8    06 80         outb 0x80
-02aa    06 c3         outb 0xc3
+029d    0 0 0
+02a0              set_config:               ; set active configuration of device 1 to 1 (default config)  set active configuration of device 1 to 1 (default config)
+02a0    06 80         outb 0x80
+02a2    06 c3         outb 0xc3
+02a4    06 00         outb 0x00
+02a6    06 09         outb 0x09
+02a8    06 01         outb 0x01
+02aa    06 00         outb 0x00
 02ac    06 00         outb 0x00
-02ae    06 09         outb 0x09
-02b0    06 01         outb 0x01
+02ae    06 00         outb 0x00
+02b0    06 00         outb 0x00
 02b2    06 00         outb 0x00
-02b4    06 00         outb 0x00
-02b6    06 00         outb 0x00
-02b8    06 00         outb 0x00
-02ba    06 00         outb 0x00
-02bc    06 27         outb 0x27
-02be    06 25         outb 0x25
-02c0    03 03         out4 0x03
-02c2    05            hiz
-02c3    79 6c (360)      bjmp rcvdt
+02b4    06 27         outb 0x27
+02b6    06 25         outb 0x25
+02b8    03 03         out4 0x03
+02ba    05            hiz
+02bb    79 6b (358)      bjmp rcvdt
 
-02c5    0 0 0 
-02c8              set_idle:
-02c8    06 80         outb 0x80             ; SYNC
-02ca    06 c3         outb 0xc3             ; PID=DATA0
-02cc    06 21         outb 0x21             ; bmRequestType=21
-02ce    06 0a         outb 0x0a             ; bRequest=a (Set_Idle)
-02d0    06 00         outb 0x00             ; wValue=0
+02bd    0 0 0
+02c0              set_idle:
+02c0    06 80         outb 0x80             ; SYNC
+02c2    06 c3         outb 0xc3             ; PID=DATA0
+02c4    06 21         outb 0x21             ; bmRequestType=21
+02c6    06 0a         outb 0x0a             ; bRequest=a (Set_Idle)
+02c8    06 00         outb 0x00             ; wValue=0
+02ca    06 00         outb 0x00
+02cc    06 00         outb 0x00             ; wIndex=0
+02ce    06 00         outb 0x00
+02d0    06 00         outb 0x00             ; wLength=0
 02d2    06 00         outb 0x00
-02d4    06 00         outb 0x00             ; wIndex=0
-02d6    06 00         outb 0x00
-02d8    06 00         outb 0x00             ; wLength=0
-02da    06 00         outb 0x00
-02dc    06 d6         outb 0xd6             ; CRC16
-02de    06 20         outb 0x20
-02e0    03 03         out4 0x03             ; EOP
-02e2    05            hiz
-02e3    79 6c (360)      bjmp rcvdt
+02d4    06 d6         outb 0xd6             ; CRC16
+02d6    06 20         outb 0x20
+02d8    03 03         out4 0x03             ; EOP
+02da    05            hiz
+02db    79 6b (358)      bjmp rcvdt
 
-02e5    0 0 0 
-02e8              set_protocol:
-02e8    06 80         outb 0x80             ; SYNC
-02ea    06 c3         outb 0xc3             ; PID=DATA0
-02ec    06 21         outb 0x21             ; bmRequestType=21
-02ee    06 0b         outb 0x0b             ; bRequest=b (Set_Protocol)
-02f0    06 00         outb 0x00             ; wValue=0
+02dd    0 0 0
+02e0              set_protocol:
+02e0    06 80         outb 0x80             ; SYNC
+02e2    06 c3         outb 0xc3             ; PID=DATA0
+02e4    06 21         outb 0x21             ; bmRequestType=21
+02e6    06 0b         outb 0x0b             ; bRequest=b (Set_Protocol)
+02e8    06 00         outb 0x00             ; wValue=0
+02ea    06 00         outb 0x00
+02ec    0a 00         outr w                ; wIndex low byte
+02ee    06 00         outb 0x00
+02f0    06 00         outb 0x00             ; wLength=0
 02f2    06 00         outb 0x00
-02f4    0a 00         outr w                ; wIndex low byte
-02f6    06 00         outb 0x00
-02f8    06 00         outb 0x00             ; wLength=0
-02fa    06 00         outb 0x00
-02fc    0a 03         outr protocol_crc_lo
-02fe    0a 04         outr protocol_crc_hi
-0300    03 03         out4 0x03             ; EOP
-0302    05            hiz
-0303    79 6c (360)      bjmp rcvdt
+02f4    0a 03         outr protocol_crc_lo
+02f6    0a 04         outr protocol_crc_hi
+02f8    03 03         out4 0x03             ; EOP
+02fa    05            hiz
+02fb    79 6b (358)      bjmp rcvdt
 
-0305    0 0 0 
-0308              get_hid_report:
-0308    06 80         outb 0x80             ; SYNC
-030a    06 c3         outb 0xc3             ; PID=DATA0
-030c    06 81         outb 0x81             ; bmRequestType=81
-030e    06 06         outb 0x06             ; bRequest=6 (Get_Descriptor)
-0310    06 00         outb 0x00             ; Desc Index=0
-0312    06 22         outb 0x22             ; Desc Type=22 HID
-0314    06 00         outb 0x00             ; wInterfaceNumber=0
-0316    06 00         outb 0x00
-0318    06 09         outb 0x09             ; wLength=9
-031a    06 00         outb 0x00
-031c    06 ee         outb 0xee             ; CRC16
-031e    06 0f         outb 0x0f
-0320    03 03         out4 0x03             ; EOP
-0322    05            hiz
-0323    79 6c (360)      bjmp rcvdt
+02fd    0 0 0
+0300              get_hid_report:
+0300    06 80         outb 0x80             ; SYNC
+0302    06 c3         outb 0xc3             ; PID=DATA0
+0304    06 81         outb 0x81             ; bmRequestType=81
+0306    06 06         outb 0x06             ; bRequest=6 (Get_Descriptor)
+0308    06 00         outb 0x00             ; Desc Index=0
+030a    06 22         outb 0x22             ; Desc Type=22 HID
+030c    06 00         outb 0x00             ; wInterfaceNumber=0
+030e    06 00         outb 0x00
+0310    06 09         outb 0x09             ; wLength=9
+0312    06 00         outb 0x00
+0314    06 ee         outb 0xee             ; CRC16
+0316    06 0f         outb 0x0f
+0318    03 03         out4 0x03             ; EOP
+031a    05            hiz
+031b    79 6b (358)      bjmp rcvdt
 
-0325    0 0 0 
-0328              xinput_led:
-0328    06 80         outb 0x80             ; SYNC
-032a    06 c3         outb 0xc3             ; PID=DATA0
-032c    06 01         outb 0x01
-032e    06 03         outb 0x03
-0330    06 02         outb 0x02
-0332    06 5e         outb 0x5e             ; CRC16
-0334    06 ce         outb 0xce
-0336    03 03         out4 0x03             ; EOP
-0338    05            hiz
-0339    79 6c (360)      bjmp rcvdt
+031d    0 0 0
+0320              xinput_led:
+0320    06 80         outb 0x80             ; SYNC
+0322    06 c3         outb 0xc3             ; PID=DATA0
+0324    06 01         outb 0x01
+0326    06 03         outb 0x03
+0328    06 02         outb 0x02
+032a    06 5e         outb 0x5e             ; CRC16
+032c    06 ce         outb 0xce
+032e    03 03         out4 0x03             ; EOP
+0330    05            hiz
+0331    79 6b (358)      bjmp rcvdt
 
-033b    0 0 0 0 0 
-0340              xinput_magic:
-0340    06 80         outb 0x80             ; SYNC
-0342    06 c3         outb 0xc3             ; PID=DATA0
-0344    06 c1         outb 0xc1             ; bmRequestType=c1
-0346    06 01         outb 0x01             ; bRequest=1
-0348    06 00         outb 0x00             ; wValue=0x0100
-034a    06 01         outb 0x01
-034c    06 00         outb 0x00             ; wIndex=0x0000
-034e    06 00         outb 0x00
-0350    06 14         outb 0x14             ; wLength=20
-0352    06 00         outb 0x00
-0354    06 50         outb 0x50             ; CRC16
-0356    06 68         outb 0x68
-0358    03 03         out4 0x03             ; EOP
-035a    05            hiz
-035b    79 6c (360)      bjmp rcvdt
+0333    0 0 0 0 0
+0338              xinput_magic:
+0338    06 80         outb 0x80             ; SYNC
+033a    06 c3         outb 0xc3             ; PID=DATA0
+033c    06 c1         outb 0xc1             ; bmRequestType=c1
+033e    06 01         outb 0x01             ; bRequest=1
+0340    06 00         outb 0x00             ; wValue=0x0100
+0342    06 01         outb 0x01
+0344    06 00         outb 0x00             ; wIndex=0x0000
+0346    06 00         outb 0x00
+0348    06 14         outb 0x14             ; wLength=20
+034a    06 00         outb 0x00
+034c    06 50         outb 0x50             ; CRC16
+034e    06 68         outb 0x68
+0350    03 03         out4 0x03             ; EOP
+0352    05            hiz
+0353    79 6b (358)      bjmp rcvdt
 
-035d    0 0 0 
-0360              rcvdt:
-0360    01 40         ldi 64                ; receive up to 8 bytes of data from device by default
-0362    0 0 0 0 0 0 
-0368              rcvdt2:
-0368    0d            in
-0369    0 0 0 0 0 0 0 
-0370              rcvdt_eop:
-0370    05            hiz
-0371    09 6e (370)      be rcvdt_eop          ; wait for line idle
-0373    05            hiz                   ; ensure delay before next transaction
-0374    07            ret
+0355    0 0 0
+0358              rcvdt:
+0358    01 40         ldi 64                ; receive up to 8 bytes of data from device by default
+035a    0 0 0 0 0 0
+0360              rcvdt2:
+0360    0d            in
+0361    0 0 0 0 0 0 0
+0368              rcvdt_eop:
+0368    05            hiz
+0369    09 6d (368)      be rcvdt_eop          ; wait for line idle
+036b    05            hiz                   ; ensure delay before next transaction
+036c    07            ret
 
 ; Receive an empty DATA packet with the same EOP handling as rcvdt2.
-0375    0 0 0 
-0378              rcv_status:
-0378    1d            in_status
-0379    0 0 0 0 0 0 0 
-0380              status_eop:
-0380    05            hiz
-0381    09 70 (380)      be status_eop
-0383    05            hiz
-0384    07            ret
+036d    0 0 0
+0370              rcv_status:
+0370    1d            in_status
+0371    0 0 0 0 0 0 0
+0378              status_eop:
+0378    05            hiz
+0379    09 6f (378)      be status_eop
+037b    05            hiz
+037c    07            ret
 
-0385    0 0 0 
-0388              setup00:
-0388    06 80         outb 0x80             ; SYNC
-038a    06 2d         outb 0x2d             ; PID
-038c    06 00         outb 0x00             ; ADDR:ENDP=0:0
-038e    06 10         outb 0x10             ; + CRC5
-0390    03 03         out4 0x03             ; EOP
-0392    05            hiz
-0393    07            ret
+037d    0 0 0
+0380              setup00:
+0380    06 80         outb 0x80             ; SYNC
+0382    06 2d         outb 0x2d             ; PID
+0384    06 00         outb 0x00             ; ADDR:ENDP=0:0
+0386    06 10         outb 0x10             ; + CRC5
+0388    03 03         out4 0x03             ; EOP
+038a    05            hiz
+038b    07            ret
 
-0394    0 0 0 0 
-0398              setup10:
-0398    06 80         outb 0x80             ; SYNC
-039a    06 2d         outb 0x2d             ; PID
-039c    06 01         outb 0x01             ; ADDR:ENDP=1:0
-039e    06 e8         outb 0xe8             ; + CRC5
-03a0    03 03         out4 0x03             ; EOP
-03a2    05            hiz
-03a3    07            ret
+038c    0 0 0 0
+0390              setup10:
+0390    06 80         outb 0x80             ; SYNC
+0392    06 2d         outb 0x2d             ; PID
+0394    06 01         outb 0x01             ; ADDR:ENDP=1:0
+0396    06 e8         outb 0xe8             ; + CRC5
+0398    03 03         out4 0x03             ; EOP
+039a    05            hiz
+039b    07            ret
 
-03a4    0 0 0 0 
-03a8              out1x:
-03a8    0f 1      	load 1
+039c    0 0 0 0
+03a0              out1x:
+03a0    0f 1      	load 1
 ;    {16'h2dc8, 16'h301c},8BitDo Ultimate 2C
 ;    {16'h2dc8, 16'h310a}:
 ;      out_payload[0] = 8'h81;  // OUT endpoint 5 (81 0a)
 ;      out_payload[1] = 8'h0a;
 
-03aa    21 2d     	sub 0x2d
-03ac    49 7c (3e0)      bnz out1x_not8bitdo
-03ae    0f 0      	load 0
-03b0    21 c8     	sub 0xc8
-03b2    49 7c (3e0)  	bnz out1x_not8bitdo
-03b4    0f 3      	load 3
-03b6    21 30     	sub 0x30
-03b8    49 7a (3d0)  	bnz out1x_not301c
-03ba    0f 2      	load 2
-03bc    21 1c     	sub 0x1c
-03be    49 7c (3e0)  	bnz out1x_not8bitdo
+03a2    21 2d     	sub 0x2d
+03a4    49 7b (3d8)      bnz out1x_not8bitdo
+03a6    0f 0      	load 0
+03a8    21 c8     	sub 0xc8
+03aa    49 7b (3d8)  	bnz out1x_not8bitdo
+03ac    0f 3      	load 3
+03ae    21 30     	sub 0x30
+03b0    49 79 (3c8)  	bnz out1x_not301c
+03b2    0f 2      	load 2
+03b4    21 1c     	sub 0x1c
+03b6    49 7b (3d8)  	bnz out1x_not8bitdo
 
-03c0    
-03c0              out1xis8bitdo:
-03c0    06 80         outb 0x80             ; SYNC
-03c2    06 e1         outb 0xe1             ; PID=OUT
-03c4    06 81         outb 0x81             ; ADDR:ENDP
-03c6    06 0a         outb 0x0a             ; + CRC5
-03c8    03 03         out4 0x03             ; EOP
-03ca    05            hiz
-03cb    07            ret
+03b8
+03b8              out1xis8bitdo:
+03b8    06 80         outb 0x80             ; SYNC
+03ba    06 e1         outb 0xe1             ; PID=OUT
+03bc    06 81         outb 0x81             ; ADDR:ENDP
+03be    06 0a         outb 0x0a             ; + CRC5
+03c0    03 03         out4 0x03             ; EOP
+03c2    05            hiz
+03c3    07            ret
 
-03cc    0 0 0 0 
-03d0              out1x_not301c:
-03d0    21 01     	sub 1
-03d2    49 7c (3e0)  	bnz out1x_not8bitdo
-03d4    0f 2      	load 2
-03d6    21 0a     	sub 0x0a
-03d8    59 78 (3c0)  	bz	out1xis8bitdo
+03c4    0 0 0 0
+03c8              out1x_not301c:
+03c8    21 01     	sub 1
+03ca    49 7b (3d8)  	bnz out1x_not8bitdo
+03cc    0f 2      	load 2
+03ce    21 0a     	sub 0x0a
+03d0    59 77 (3b8)  	bz	out1xis8bitdo
 
-03da    0 0 0 0 0 0 
-03e0              out1x_not8bitdo:
+03d2    0 0 0 0 0 0
+03d8              out1x_not8bitdo:
 ;    default: begin
 ;      out_payload[0] = 8'h01;  // OUT endpoint 2 (01 c1) - default
 ;      out_payload[1] = 8'hc1;
 
-03e0    06 80         outb 0x80             ; SYNC
-03e2    06 e1         outb 0xe1             ; PID=OUT
-03e4    06 01         outb 0x01             ; ADDR:ENDP
-03e6    06 c1         outb 0xc1             ; + CRC5
-03e8    03 03         out4 0x03             ; EOP
-03ea    05            hiz
-03eb    07            ret
+03d8    06 80         outb 0x80             ; SYNC
+03da    06 e1         outb 0xe1             ; PID=OUT
+03dc    06 01         outb 0x01             ; ADDR:ENDP
+03de    06 c1         outb 0xc1             ; + CRC5
+03e0    03 03         out4 0x03             ; EOP
+03e2    05            hiz
+03e3    07            ret
 
-03ec    0 0 0 0 
-03f0              in00:
-03f0    06 80         outb 0x80             ; SYNC
-03f2    06 69         outb 0x69             ; PID=IN
-03f4    06 00         outb 0x00             ; ADDR:ENDP=0:0
-03f6    06 10         outb 0x10             ; + CRC5
-03f8    03 03         out4 0x03             ; EOP
-03fa    05            hiz
-03fb    07            ret
+03e4    0 0 0 0
+03e8              in00:
+03e8    06 80         outb 0x80             ; SYNC
+03ea    06 69         outb 0x69             ; PID=IN
+03ec    06 00         outb 0x00             ; ADDR:ENDP=0:0
+03ee    06 10         outb 0x10             ; + CRC5
+03f0    03 03         out4 0x03             ; EOP
+03f2    05            hiz
+03f3    07            ret
 
-03fc    0 0 0 0 
-0400              in10:
-0400    06 80         outb 0x80             ; SYNC
-0402    06 69         outb 0x69             ; PID=IN
-0404    06 01         outb 0x01             ; ADDR:ENDP=1:0
-0406    06 e8         outb 0xe8             ; + CRC5
-0408    03 03         out4 0x03             ; EOP
-040a    05            hiz
-040b    07            ret
+03f4    0 0 0 0
+03f8              in10:
+03f8    06 80         outb 0x80             ; SYNC
+03fa    06 69         outb 0x69             ; PID=IN
+03fc    06 01         outb 0x01             ; ADDR:ENDP=1:0
+03fe    06 e8         outb 0xe8             ; + CRC5
+0400    03 03         out4 0x03             ; EOP
+0402    05            hiz
+0403    07            ret
 
-040c    0 0 0 0 
-0410              in1x:
-0410    0f 1      	load 1
+0404    0 0 0 0
+0408              in1x:
+0408    0f 1      	load 1
 ;    {16'h2dc8, 16'h301c},8BitDo Ultimate 2C
 ;    {16'h2dc8, 16'h310a}:
 ;      in_payload[0] = 8'h01;   // IN endpoint 4 (01 ba)
 ;      in_payload[1] = 8'hba;
 
-0412    21 2d     	sub 0x2d
-0414    49 88 (440)      bnz in1x_not8bitdo
-0416    0f 0      	load 0
-0418    21 c8     	sub 0xc8
-041a    49 88 (440)  	bnz in1x_not8bitdo
-041c    0f 3      	load 3
-041e    21 30     	sub 0x30
-0420    49 86 (430)  	bnz in1x_not301c
-0422    0f 2      	load 2
-0424    21 1c     	sub 0x1c
-0426    49 88 (440)  	bnz in1x_not8bitdo
+040a    21 2d     	sub 0x2d
+040c    49 87 (438)      bnz in1x_not8bitdo
+040e    0f 0      	load 0
+0410    21 c8     	sub 0xc8
+0412    49 87 (438)  	bnz in1x_not8bitdo
+0414    0f 3      	load 3
+0416    21 30     	sub 0x30
+0418    49 85 (428)  	bnz in1x_not301c
+041a    0f 2      	load 2
+041c    21 1c     	sub 0x1c
+041e    49 87 (438)  	bnz in1x_not8bitdo
 
-0428    
-0428              in1x_addr1_endp4:
-0428    01 04         ldi 4
-042a    79 96 (4b0)      bjmp in1x_selected
+0420
+0420              in1x_addr1_endp4:
+0420    01 04         ldi 4
+0422    79 95 (4a8)      bjmp in1x_selected
 
-042c    0 0 0 0 
-0430              in1x_not301c:
-0430    21 01     	sub 1
-0432    49 88 (440)  	bnz in1x_not8bitdo
-0434    0f 2      	load 2
-0436    21 0a     	sub 0x0a
-0438    59 85 (428)  	bz	in1x_addr1_endp4
+0424    0 0 0 0
+0428              in1x_not301c:
+0428    21 01     	sub 1
+042a    49 87 (438)  	bnz in1x_not8bitdo
+042c    0f 2      	load 2
+042e    21 0a     	sub 0x0a
+0430    59 84 (420)  	bz	in1x_addr1_endp4
 
-043a    0 0 0 0 0 0 
-0440              in1x_not8bitdo:
+0432    0 0 0 0 0 0
+0438              in1x_not8bitdo:
 ;    default: begin
 ;      in_payload[0] = arduino_keyboard ? 8'h01 : 8'h81;  // IN endpoint 4 or default 1
 ;      in_payload[1] = arduino_keyboard ? 8'hba : 8'h58;;
 
-0440    0f 5      	load 5
-0442    21 05     	sub 5  ; type: keyboard | arduino
+0438    0f 5      	load 5
+043a    21 05     	sub 5  ; type: keyboard | arduino
 
-0444    59 85 (428)  	bz in1x_addr1_endp4    ; Arduino keyboards and 8bitdo Ultimate 2C both use endpoint 4.
+043c    59 84 (420)  	bz in1x_addr1_endp4    ; Arduino keyboards and 8bitdo Ultimate 2C both use endpoint 4.
 
 ; Check for TMK ADB keyboard / mouse converter vid: 0xfeed pid: 0x0adb
-0446    0f 1      	load 1
-0448    21 fe     	sub 0xfe
-044a    49 8e (470)  	bnz .nottmkadb
-044c    0f 0      	load 0
-044e    21 ed     	sub 0xed
-0450    49 8e (470)  	bnz	.nottmkadb
-0452    0f 3      	load 3
-0454    21 0a     	sub 0x0a
-0456    49 8e (470)  	bnz .nottmkadb
-0458    0f 2      	load 2
-045a    21 db     	sub 0xdb
-045c    49 8e (470)  	bnz .nottmkadb
+043e    0f 1      	load 1
+0440    21 fe     	sub 0xfe
+0442    49 8d (468)  	bnz .nottmkadb
+0444    0f 0      	load 0
+0446    21 ed     	sub 0xed
+0448    49 8d (468)  	bnz	.nottmkadb
+044a    0f 3      	load 3
+044c    21 0a     	sub 0x0a
+044e    49 8d (468)  	bnz .nottmkadb
+0450    0f 2      	load 2
+0452    21 db     	sub 0xdb
+0454    49 8d (468)  	bnz .nottmkadb
 
-045e    0f 5      	load 5
-0460    31 06     	settype 6
-0462    21 01     	sub 1
-0464    59 94 (4a0)  	bz .in12	          ; If we did keyboard last time, fetch mouse event from endpont 2...
+0456    0f 5      	load 5
+0458    31 06     	settype 6
+045a    21 01     	sub 1
+045c    59 93 (498)  	bz .in12	          ; If we did keyboard last time, fetch mouse event from endpont 2...
 
-0466    31 01     	settype 1
-0468    79 95 (4a8)  	bjmp .in11            ; ...otherwise fetch keyboard event from endpont 1.
+045e    31 01     	settype 1
+0460    79 94 (4a0)  	bjmp .in11            ; ...otherwise fetch keyboard event from endpont 1.
 
-046a    0 0 0 0 0 0 
-0470              .nottmkadb:
+0462    0 0 0 0 0 0
+0468              .nottmkadb:
 ; Check for Pi-top keyboard / trackpad, vid 1c40, pid 04d4
-0470    0f 1      	load 1
-0472    21 1c     	sub 0x1c
-0474    49 95 (4a8)  	bnz	.in11             ; Not a special device, fetch from endpoint 1.
-0476    0f 0      	load 0
-0478    21 40     	sub 0x40
-047a    49 95 (4a8)  	bnz .in11
-047c    0f 3      	load 3
-047e    21 04     	sub 0x04
-0480    49 95 (4a8)  	bnz .in11
-0482    0f 2      	load 2
-0484    21 d4     	sub 0xd4
-0486    49 95 (4a8)  	bnz .in11
+0468    0f 1      	load 1
+046a    21 1c     	sub 0x1c
+046c    49 94 (4a0)  	bnz	.in11             ; Not a special device, fetch from endpoint 1.
+046e    0f 0      	load 0
+0470    21 40     	sub 0x40
+0472    49 94 (4a0)  	bnz .in11
+0474    0f 3      	load 3
+0476    21 04     	sub 0x04
+0478    49 94 (4a0)  	bnz .in11
+047a    0f 2      	load 2
+047c    21 d4     	sub 0xd4
+047e    49 94 (4a0)  	bnz .in11
 
 
-0488    0f 5      	load 5
-048a    31 02     	settype 2
-048c    59 94 (4a0)  	bz .in12	          ; Currently presenting as unsupported consumer control device? Switch to mouse and get event from endpont 2
+0480    0f 5      	load 5
+0482    31 02     	settype 2
+0484    59 93 (498)  	bz .in12	          ; Currently presenting as unsupported consumer control device? Switch to mouse and get event from endpont 2
 
-048e    31 01     	settype 1
-0490    21 01     	sub 1
-0492    49 95 (4a8)  	bnz .in11             ; If previous event wasn't mouse or keyboard do keyboard next, fetch from endpont 1
+0486    31 01     	settype 1
+0488    21 01     	sub 1
+048a    49 94 (4a0)  	bnz .in11             ; If previous event wasn't mouse or keyboard do keyboard next, fetch from endpont 1
 
 ; Otherwise, currently presenting as keyboard, do consumer control device (mute/vol keys) and fetch from endpoint 3.
-0494    31 00     	settype 0 ; We don't know how to parse this but keyboard locks up if we don't fetch them - so ignore.
-0496    0 0 
-0498              .in13:
-0498    01 03         ldi 3
-049a    79 96 (4b0)      bjmp in1x_selected
+048c    31 00     	settype 0 ; We don't know how to parse this but keyboard locks up if we don't fetch them - so ignore.
+048e    0 0
+0490              .in13:
+0490    01 03         ldi 3
+0492    79 95 (4a8)      bjmp in1x_selected
 
-049c    0 0 0 0 
-04a0              .in12:
-04a0    01 02         ldi 2
-04a2    79 96 (4b0)      bjmp in1x_selected
+0494    0 0 0 0
+0498              .in12:
+0498    01 02         ldi 2
+049a    79 95 (4a8)      bjmp in1x_selected
 
-04a4    0 0 0 0 
-04a8              .in11:
-04a8    01 01         ldi 1
-04aa    0 0 0 0 0 0 
-04b0              in1x_selected:
-04b0    06 80         outb 0x80             ; SYNC
-04b2    06 69         outb 0x69             ; PID=IN
-04b4    0a 01         outr token_lo
-04b6    0a 02         outr token_hi
-04b8    03 03         out4 0x03             ; EOP
-04ba    05            hiz
-04bb    07            ret
+049c    0 0 0 0
+04a0              .in11:
+04a0    01 01         ldi 1
+04a2    0 0 0 0 0 0
+04a8              in1x_selected:
+04a8    06 80         outb 0x80             ; SYNC
+04aa    06 69         outb 0x69             ; PID=IN
+04ac    0a 01         outr token_lo
+04ae    0a 02         outr token_hi
+04b0    03 03         out4 0x03             ; EOP
+04b2    05            hiz
+04b3    07            ret
 
-04bc    0 0 0 0 
-04c0              sendack:
-04c0    06 80         outb 0x80
-04c2    06 d2         outb 0xd2
-04c4    03 03         out4 0x03
-04c6    05            hiz
-04c7    07            ret
+04b4    0 0 0 0
+04b8              sendack:
+04b8    06 80         outb 0x80
+04ba    06 d2         outb 0xd2
+04bc    03 03         out4 0x03
+04be    05            hiz
+04bf    07            ret
 
-04c8    
-04c8              frame:
-04c8    0e            wait	; fall through into SoF
-04c9    10            nextport              ; Make sure we don't choke off keepalives for the other port.
-04ca    19 9d (4e8)      bc sof2               ; FIXME - only works for 2 ports!
-04cc    10            nextport              ; return to the current port
-04cd    0 0 0 
-04d0              sof:
-04d0    09 42 (210)      be connerr
-04d2    69 9c (4e0)      bnf keep_alive
-04d4    06 80         outb 0x80
-04d6    06 a5         outb 0xa5
-04d8    06 00         outb 0x00
-04da    06 10         outb 0x10
-04dc    0 0 0 0 
-04e0              keep_alive:
-04e0    03 03         out4 0x03             ; low-speed keep-alive
-04e2    05            hiz
-04e3    07            ret
+; One 0.5 ms slot per port. Keep the peer's slot even if it is empty.
+; The caller can already be two CALLs deep, so use tail branches.
+04c0
+04c0              frame:
+04c0    10            nextport
+04c1    0e            wait
+04c2    19 9c (4e0)      bc sof2
+04c4    10            nextport
+04c5    0e            wait
+04c6    79 99 (4c8)      bjmp sof
 
-04e4    0 0 0 0 
-04e8              sof2:
-04e8    69 9f (4f8)      bnf keep_alive2
-04ea    06 80         outb 0x80
-04ec    06 a5         outb 0xa5
-04ee    06 00         outb 0x00
-04f0    06 10         outb 0x10
-04f2    0 0 0 0 0 0 
-04f8              keep_alive2:
-04f8    03 03         out4 0x03             ; low-speed keep-alive
-04fa    05            hiz
-04fb    10            nextport
-04fc    79 9a (4d0)      bjmp sof
+04c8
+04c8              sof:
+04c8    09 41 (208)      be connerr
+04ca    69 9b (4d8)      bnf keep_alive
+; Align SYNC so the four OUTBs end exactly at the aligned EOP label.
+04cc    0 0 0 0
+04d0              .sof_sync:
+04d0    06 80         outb 0x80
+04d2    06 a5         outb 0xa5
+04d4    06 00         outb 0x00
+04d6    06 10         outb 0x10
+04d8
+04d8              keep_alive:
+04d8    03 03         out4 0x03             ; low-speed keep-alive
+04da    05            hiz
+04db    07            ret
 
-04fe    0 0 
-0500              control_in10:
-0500    08 99 (4c8)      call frame
-0502    08 80 (400)      call in10
-0504    08 6d (368)      call rcvdt2
-0506    29 a0 (500)      bnak control_in10
-0508    39 a2 (510)      bstall control_in10_ready
-050a    08 98 (4c0)      call sendack
-050c    0 0 0 0 
-0510              control_in10_ready:
-0510    07            ret
+04dc    0 0 0 0
+04e0              sof2:
+04e0    69 9e (4f0)      bnf keep_alive2
+04e2    0 0 0 0 0 0
+04e8              .sof2_sync:
+04e8    06 80         outb 0x80
+04ea    06 a5         outb 0xa5
+04ec    06 00         outb 0x00
+04ee    06 10         outb 0x10
+04f0
+04f0              keep_alive2:
+04f0    03 03         out4 0x03             ; low-speed keep-alive
+04f2    05            hiz
+04f3    10            nextport
+04f4    0e            wait
+04f5    79 99 (4c8)      bjmp sof
+
+04f7    0
+04f8              control_in10:
+04f8    08 98 (4c0)      call frame
+04fa    08 7f (3f8)      call in10
+04fc    08 6c (360)      call rcvdt2
+04fe    29 9f (4f8)      bnak control_in10
+0500    39 a1 (508)      bstall control_in10_ready
+0502    08 97 (4b8)      call sendack
+0504    0 0 0 0
+0508              control_in10_ready:
+0508    07            ret
 
 ; Optional mouse status stage. NAK leaves W unchanged, so count attempts in W.
-0511    0 0 0 0 0 0 0 
-0518              boot_mouse_status:
-0518    08 99 (4c8)      call frame
-051a    08 80 (400)      call in10
-051c    08 6f (378)      call rcv_status
-051e    29 a5 (528)      bnak boot_mouse_retry
-0520    39 a2 (510)      bstall control_in10_ready
-0522    08 98 (4c0)      call sendack
-0524    07            ret
-0525    0 0 0 
-0528              boot_mouse_retry:
-0528    0b            dec
-0529    49 a3 (518)      bnz boot_mouse_status
-052b    07            ret
+0509    0 0 0 0 0 0 0
+0510              boot_mouse_status:
+0510    08 98 (4c0)      call frame
+0512    08 7f (3f8)      call in10
+0514    08 6e (370)      call rcv_status
+0516    29 a4 (520)      bnak boot_mouse_retry
+0518    39 a1 (508)      bstall control_in10_ready
+051a    08 97 (4b8)      call sendack
+051c    07            ret
+051d    0 0 0
+0520              boot_mouse_retry:
+0520    0b            dec
+0521    49 a2 (510)      bnz boot_mouse_status
+0523    07            ret
 
-052c    0 0 0 0 
-0530              read_control00:
-0530    08 99 (4c8)      call frame
-0532    08 7e (3f0)      call in00
-0534    08 6d (368)      call rcvdt2
-0536    29 a6 (530)      bnak read_control00
-0538    39 42 (210)      bstall connerr
-053a    08 98 (4c0)      call sendack
-053c    49 a6 (530)      bnz read_control00
-053e    07            ret
+0524    0 0 0 0
+0528              read_control00:
+0528    08 98 (4c0)      call frame
+052a    08 7d (3e8)      call in00
+052c    08 6c (360)      call rcvdt2
+052e    29 a5 (528)      bnak read_control00
+0530    39 41 (208)      bstall connerr
+0532    08 97 (4b8)      call sendack
+0534    49 a5 (528)      bnz read_control00
+0536    07            ret
 
 ; Shared control-read status data packet, following an OUT token to endpoint 0.
 ; The caller checks the handshake flags for ACK, NAK retry, or STALL/timeout.
-053f    0 
-0540              status_zlp:
-0540    06 80         outb 0x80             ; SYNC
-0542    06 4b         outb 0x4b             ; PID=DATA1, zero-length payload
-0544    06 00         outb 0x00             ; CRC16 of empty payload, low byte
-0546    06 00         outb 0x00             ; CRC16 high byte
-0548    03 03         out4 0x03             ; EOP
-054a    05            hiz                   ; release bus for the device handshake
-054b    79 6c (360)      bjmp rcvdt            ; receive handshake; tail jump preserves return stack
+0537    0
+0538              status_zlp:
+0538    06 80         outb 0x80             ; SYNC
+053a    06 4b         outb 0x4b             ; PID=DATA1, zero-length payload
+053c    06 00         outb 0x00             ; CRC16 of empty payload, low byte
+053e    06 00         outb 0x00             ; CRC16 high byte
+0540    03 03         out4 0x03             ; EOP
+0542    05            hiz                   ; release bus for the device handshake
+0543    79 6b (358)      bjmp rcvdt            ; receive handshake; tail jump preserves return stack
 
-054d    0 0 0 
-0550              setup_frame00:
-0550    08 99 (4c8)      call frame
-0552    08 71 (388)      call setup00
+0545    0 0 0
+0548              setup_frame00:
+0548    08 98 (4c0)      call frame
+054a    08 70 (380)      call setup00
+054c    07            ret
+
+054d    0 0 0
+0550              setup_frame10:
+0550    08 98 (4c0)      call frame
+0552    08 72 (390)      call setup10
 0554    07            ret
 
-0555    0 0 0 
-0558              setup_frame10:
-0558    08 99 (4c8)      call frame
-055a    08 73 (398)      call setup10
-055c    07            ret
-
 ; set polling interval depending on typ_next, full_speed, x_input, VID, PID
-055d    0 0 0 
-0560              getpollinterval:
+0555    0 0 0
+0558              getpollinterval:
 
 ;  casez ({nexttype[1:0], full_speed[port], x_input, vid, pid})
 ;    {2'bzz, 1'b0, 1'bz, 16'hzzzz, 16'hzzzz}: begin
 
-0560    69 b7 (5b8)  	bnf	polllowspeed
+0558    69 b6 (5b0)  	bnf	polllowspeed
 
 ; Poll the boot combo's two endpoints every two frames.
-0562    0f 5          load 5
-0564    21 04         sub 4
-0566    59 b0 (580)      bz .polltwoframes
+055a    0f 5          load 5
+055c    21 04         sub 4
+055e    59 af (578)      bz .polltwoframes
 
 ;    {2'b01, 1'b1, 1'b0, 16'hzzzz, 16'hzzzz}: begin
 ;      polling_interval <= 4'd1;   // 1ms for full-speed keyboard
 
-0568    0f 5      	load 5
-056a    21 01     	sub 1
-056c    49 af (578)  	bnz .pollnotkeyboard
-056e    01 01     	ldi 1
-0570    07        	ret
-0571    0 0 0 0 0 0 0 
-0578              .pollnotkeyboard:
+0560    0f 5      	load 5
+0562    21 01     	sub 1
+0564    49 ae (570)  	bnz .pollnotkeyboard
+0566    01 01     	ldi 1
+0568    07        	ret
+0569    0 0 0 0 0 0 0
+0570              .pollnotkeyboard:
 ;    {2'b10, 1'b1, 1'b0, 16'hzzzz, 16'hzzzz}: begin
 ;      polling_interval <= 4'd2;   // 2ms for full-speed mouse
-0578    21 01     	sub 1
-057a    49 b1 (588)  	bnz .pollnotmouse
-057c    0 0 0 0 
-0580              .polltwoframes:
-0580    01 02     	ldi 2
-0582    07        	ret
-0583    0 0 0 0 0 
-0588              .pollnotmouse:
+0570    21 01     	sub 1
+0572    49 b0 (580)  	bnz .pollnotmouse
+0574    0 0 0 0
+0578              .polltwoframes:
+0578    01 02     	ldi 2
+057a    07        	ret
+057b    0 0 0 0 0
+0580              .pollnotmouse:
 ;    {2'b11, 1'b1, 1'bz, 16'h2dc8, 16'hzzzz}: begin
 ;      polling_interval <= 4'd2;   // 2ms for 8BitDo
-0588    21 01     	sub 1 ; type == 3 (gamepad without xinput)?
-058a    59 b2 (590)  	bz .pollcont8bitdogp
-058c    21 04     	sub 4 ; type == 7 (gamepad with xinput)?
-058e    49 b4 (5a0)  	bnz .pollnot8bitdogp
-0590    
-0590              .pollcont8bitdogp:
-0590    0f 1      	load 1
-0592    21 2d     	sub 0x2d
-0594    49 b4 (5a0)  	bnz .pollnot8bitdogp
-0596    0f 0      	load 0
-0598    21 c8     	sub 0xc8
-059a    49 b4 (5a0)  	bnz .pollnot8bitdogp
-059c    01 02     	ldi 2
-059e    07        	ret
+0580    21 01     	sub 1 ; type == 3 (gamepad without xinput)?
+0582    59 b1 (588)  	bz .pollcont8bitdogp
+0584    21 04     	sub 4 ; type == 7 (gamepad with xinput)?
+0586    49 b3 (598)  	bnz .pollnot8bitdogp
+0588
+0588              .pollcont8bitdogp:
+0588    0f 1      	load 1
+058a    21 2d     	sub 0x2d
+058c    49 b3 (598)  	bnz .pollnot8bitdogp
+058e    0f 0      	load 0
+0590    21 c8     	sub 0xc8
+0592    49 b3 (598)  	bnz .pollnot8bitdogp
+0594    01 02     	ldi 2
+0596    07        	ret
 
-059f    0 
-05a0              .pollnot8bitdogp:
+0597    0
+0598              .pollnot8bitdogp:
 ;    {2'b11, 1'b1, 1'b1, 16'hzzzz, 16'hzzzz}: begin
 ;      polling_interval <= 4'd4;   // 4ms for other Xbox-compatible controllers
-05a0    0f 5      	load 5
-05a2    21 07     	sub 0x7
-05a4    49 b6 (5b0)  	bnz .polldefault
-05a6    01 04     	ldi 4
-05a8    07        	ret
+0598    0f 5      	load 5
+059a    21 07     	sub 0x7
+059c    49 b5 (5a8)  	bnz .polldefault
+059e    01 04     	ldi 4
+05a0    07        	ret
 
-05a9    0 0 0 0 0 0 0 
-05b0              .polldefault:
+05a1    0 0 0 0 0 0 0
+05a8              .polldefault:
 ;      polling_interval <= 4'd8;   // 8ms by default
-05b0    01 08     	ldi 8
+05a8    01 08     	ldi 8
+05aa    07        	ret
+
+05ab    0 0 0 0 0
+05b0              polllowspeed:
+;      polling_interval <= 4'd10;  // 10ms for low-speed devices
+05b0    01 10     	ldi 0x10
 05b2    07        	ret
 
-05b3    0 0 0 0 0 
-05b8              polllowspeed:
-;      polling_interval <= 4'd10;  // 10ms for low-speed devices
-05b8    01 10     	ldi 0x10
-05ba    07        	ret
-
 ; Return W=0 for devices whose existing poll path needs device-specific quirks.
-05bb    0 0 0 0 0 
-05c0              legacy_composite:
-05c0    0f 1          load 1
-05c2    21 fe         sub 0xfe
-05c4    59 bc (5e0)      bz legacy_tmk
-05c6    21 1e         sub 0x1e
-05c8    49 be (5f0)      bnz .legacy_checked
-05ca    0f 0          load 0
-05cc    21 40         sub 0x40
-05ce    49 be (5f0)      bnz .legacy_checked
-05d0    0f 2          load 2
-05d2    21 d4         sub 0xd4
-05d4    49 be (5f0)      bnz .legacy_checked
-05d6    0f 3          load 3
-05d8    21 04         sub 0x04
-05da    07            ret
-05db    0 0 0 0 0 
-05e0              legacy_tmk:
-05e0    0f 0          load 0
-05e2    21 ed         sub 0xed
-05e4    49 be (5f0)      bnz .legacy_checked
-05e6    0f 2          load 2
-05e8    21 db         sub 0xdb
-05ea    49 be (5f0)      bnz .legacy_checked
-05ec    0f 3          load 3
-05ee    21 0a         sub 0x0a
-05f0    
-05f0              .legacy_checked:
-05f0    07            ret
+05b3    0 0 0 0 0
+05b8              legacy_composite:
+05b8    0f 1          load 1
+05ba    21 fe         sub 0xfe
+05bc    59 bb (5d8)      bz legacy_tmk
+05be    21 1e         sub 0x1e
+05c0    49 bd (5e8)      bnz .legacy_checked
+05c2    0f 0          load 0
+05c4    21 40         sub 0x40
+05c6    49 bd (5e8)      bnz .legacy_checked
+05c8    0f 2          load 2
+05ca    21 d4         sub 0xd4
+05cc    49 bd (5e8)      bnz .legacy_checked
+05ce    0f 3          load 3
+05d0    21 04         sub 0x04
+05d2    07            ret
+05d3    0 0 0 0 0
+05d8              legacy_tmk:
+05d8    0f 0          load 0
+05da    21 ed         sub 0xed
+05dc    49 bd (5e8)      bnz .legacy_checked
+05de    0f 2          load 2
+05e0    21 db         sub 0xdb
+05e2    49 bd (5e8)      bnz .legacy_checked
+05e4    0f 3          load 3
+05e6    21 0a         sub 0x0a
+05e8
+05e8              .legacy_checked:
+05e8    07            ret
 
 ; SAVE 5 selects the decoder. SAVE 6 and 7 supply the low and high mask bytes.
-05f1    0 0 0 0 0 0 0 
-05f8              configure_gamepad:
-05f8    0f 5          load 5
-05fa    21 07         sub 7
-05fc    59 ce (670)      bz .map_xinput
-05fe    0f 5          load 5
-0600    21 03         sub 3
-0602    49 d0 (680)      bnz .map_done
+05e9    0 0 0 0 0 0 0
+05f0              configure_gamepad:
+05f0    0f 5          load 5
+05f2    21 07         sub 7
+05f4    59 cd (668)      bz .map_xinput
+05f6    0f 5          load 5
+05f8    21 03         sub 3
+05fa    49 cf (678)      bnz .map_done
 
-0604    0f 1          load 1
-0606    21 2d         sub 0x2d
-0608    49 c6 (630)      bnz .map_check_speedlink
-060a    0f 0          load 0
-060c    21 c8         sub 0xc8
-060e    49 cb (658)      bnz .map_generic
-0610    0f 3          load 3
-0612    21 90         sub 0x90
-0614    49 ca (650)      bnz .map_8bitdo
-0616    0f 2          load 2
-0618    21 20         sub 0x20
-061a    49 ca (650)      bnz .map_8bitdo
-061c    01 01         ldi 1
-061e    0c 5 0        save 5 0
-0621    01 02         ldi 0x02
-0623    0c 6 0        save 6 0
-0626    01 03         ldi 0x03
-0628    0c 7 0        save 7 0
-062b    07            ret
+05fc    0f 1          load 1
+05fe    21 2d         sub 0x2d
+0600    49 c5 (628)      bnz .map_check_speedlink
+0602    0f 0          load 0
+0604    21 c8         sub 0xc8
+0606    49 ca (650)      bnz .map_generic
+0608    0f 3          load 3
+060a    21 90         sub 0x90
+060c    49 c9 (648)      bnz .map_8bitdo
+060e    0f 2          load 2
+0610    21 20         sub 0x20
+0612    49 c9 (648)      bnz .map_8bitdo
+0614    01 01         ldi 1
+0616    0c 5 0        save 5 0
+0619    01 02         ldi 0x02
+061b    0c 6 0        save 6 0
+061e    01 03         ldi 0x03
+0620    0c 7 0        save 7 0
+0623    07            ret
 
-062c    0 0 0 0 
-0630              .map_check_speedlink:
-0630    0f 1          load 1
-0632    21 07         sub 0x07
-0634    49 cb (658)      bnz .map_generic
-0636    0f 0          load 0
-0638    21 38         sub 0x38
-063a    49 cb (658)      bnz .map_generic
-063c    0f 3          load 3
-063e    21 22         sub 0x22
-0640    49 cb (658)      bnz .map_generic
-0642    0f 2          load 2
-0644    21 17         sub 0x17
-0646    49 cb (658)      bnz .map_generic
-0648    01 04         ldi 4
-064a    79 cc (660)      bjmp .map_standard_mask
+0624    0 0 0 0
+0628              .map_check_speedlink:
+0628    0f 1          load 1
+062a    21 07         sub 0x07
+062c    49 ca (650)      bnz .map_generic
+062e    0f 0          load 0
+0630    21 38         sub 0x38
+0632    49 ca (650)      bnz .map_generic
+0634    0f 3          load 3
+0636    21 22         sub 0x22
+0638    49 ca (650)      bnz .map_generic
+063a    0f 2          load 2
+063c    21 17         sub 0x17
+063e    49 ca (650)      bnz .map_generic
+0640    01 04         ldi 4
+0642    79 cb (658)      bjmp .map_standard_mask
 
-064c    0 0 0 0 
-0650              .map_8bitdo:
-0650    01 02         ldi 2
-0652    79 cc (660)      bjmp .map_standard_mask
-0654    0 0 0 0 
-0658              .map_generic:
-0658    01 00         ldi 0
-065a    0 0 0 0 0 0 
-0660              .map_standard_mask:
-0660    0c 5 0        save 5 0
-0663    01 ff         ldi 0xff
-0665    0c 6 0        save 6 0
-0668    01 00         ldi 0
-066a    0c 7 0        save 7 0
-066d    07            ret
+0644    0 0 0 0
+0648              .map_8bitdo:
+0648    01 02         ldi 2
+064a    79 cb (658)      bjmp .map_standard_mask
+064c    0 0 0 0
+0650              .map_generic:
+0650    01 00         ldi 0
+0652    0 0 0 0 0 0
+0658              .map_standard_mask:
+0658    0c 5 0        save 5 0
+065b    01 ff         ldi 0xff
+065d    0c 6 0        save 6 0
+0660    01 00         ldi 0
+0662    0c 7 0        save 7 0
+0665    07            ret
 
-066e    0 0 
-0670              .map_xinput:
-0670    01 03         ldi 3
-0672    0c 5 0        save 5 0
-0675    01 bd         ldi 0xbd
-0677    0c 6 0        save 6 0
-067a    01 02         ldi 0x02
-067c    0c 7 0        save 7 0
-067f    0 
-0680              .map_done:
-0680    07            ret
+0666    0 0
+0668              .map_xinput:
+0668    01 03         ldi 3
+066a    0c 5 0        save 5 0
+066d    01 bd         ldi 0xbd
+066f    0c 6 0        save 6 0
+0672    01 02         ldi 0x02
+0674    0c 7 0        save 7 0
+0677    0
+0678              .map_done:
+0678    07            ret
 
-0681    0 0 0 0 0 0 0 
-0688              prgend:
+0679    0 0 0 0 0 0 0
+0680              prgend:

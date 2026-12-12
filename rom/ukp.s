@@ -60,7 +60,6 @@ doresetwithkeepalive:
 
 	ldi 40
 .resetloop2:
-	wait
 	call frame
 	dec
 	bnz .resetloop2
@@ -205,12 +204,9 @@ wait_set_address:
     bnak wait_set_address
     call sendack
 
-; SET_ADDRESS recovery: the two-port scheduler ticks every 0.5ms.
-; Cross five timer boundaries including SET_CONFIGURATION's wait below.
-; The first wait may be partial, leaving at least 2ms after the status ACK.
+; Three frames including setup_frame10 span six half-ms boundaries.
+; Even a partial first slot leaves at least 2.5 ms after the status ACK.
 address_recovery:
-    call frame
-    call frame
     call frame
     call frame
 
@@ -759,14 +755,21 @@ sendack:
     hiz
     ret
 
+; One 0.5 ms slot per port. Keep the peer's slot even if it is empty.
+; The caller can already be two CALLs deep, so use tail branches.
 frame:
-    wait	; fall through into SoF
-    nextport              ; Make sure we don't choke off keepalives for the other port.
-    bc sof2               ; FIXME - only works for 2 ports!
-    nextport              ; return to the current port
+    nextport
+    wait
+    bc sof2
+    nextport
+    wait
+    bjmp sof
+
 sof:
     be connerr
     bnf keep_alive
+; Align SYNC so the four OUTBs end exactly at the aligned EOP label.
+.sof_sync:
     outb 0x80
     outb 0xa5
     outb 0x00
@@ -778,6 +781,7 @@ keep_alive:
 
 sof2:
     bnf keep_alive2
+.sof2_sync:
     outb 0x80
     outb 0xa5
     outb 0x00
@@ -786,6 +790,7 @@ keep_alive2:
     out4 0x03             ; low-speed keep-alive
     hiz
     nextport
+    wait
     bjmp sof
 
 control_in10:

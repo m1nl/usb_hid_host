@@ -154,13 +154,10 @@ def main():
             if ":" in line:
                 label = line.split(":")[0].strip()
                 # Align PC and add padding
-                lst_file.write(f"{pc:04x}    ")
-                for i in range(0,((2048-pc) % branchalign)):
-                    rom.append(0)
-                    lst_file.write("0 ")
-                lst_file.write("\n")
-
-                pc = (pc + (branchalign-1)) & ~(branchalign-1)
+                padding = (-pc) % branchalign
+                rom.extend([0] * padding)
+                lst_file.write(f"{pc:04x}    {'0 ' * padding}".rstrip() + "\n")
+                pc += padding
                 line = f"{pc:04x}    {'  ':8}  {orig_line:<30} {comment}".strip()
                 lst_file.write(f"{line}\n")
                 continue

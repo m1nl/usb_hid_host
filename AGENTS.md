@@ -41,7 +41,7 @@
   `rom/usb_hid_host_rom.mem` in sync. The raw `rom/usb_hid_host_rom.bin`
   is generated locally.
 - The memory has 2,048 byte-wide entries and 11-bit addresses. The current
-  image uses 1,672 entries. The assembler aligns branch and call targets to
+  image uses 1,664 entries. The assembler aligns branch and call targets to
   eight-entry boundaries and does not enforce the memory capacity. Check the
   generated image and targets after microcode edits.
 - `MEMORY_FILE` initializes both ROM variants. A relative path is resolved from
@@ -146,13 +146,15 @@
   current device address, a zero-payload DATA1 with CRC16 bytes `00 00`, and
   a device handshake. `status_read00` and `status_read10` retry NAK and use
   the combined STALL/timeout failure path.
-- After the SET_ADDRESS status ACK, `address_recovery` calls `frame` four
-  times and the following SET_CONFIGURATION setup waits once more. Five
-  half-millisecond boundaries allow for a partial first interval. Three
-  boundaries were sufficient in the old one-port version and too short
-  after the two-port migration. The current native-timer bench measured
-  2.004–2.504 ms at full speed and 2.011–2.509 ms at low speed across three
-  starting phases.
+- During enumeration, `frame` waits one 0.5 ms slot for each port, including
+  an empty peer. Each active port receives a SOF or keep-alive every 1 ms.
+  The labels before SYNC align the four OUTB instructions with the following
+  EOP. UKP clears the bit timing and prescaler in WAIT to align port slots.
+- After the SET_ADDRESS status ACK, `address_recovery` calls `frame` twice.
+  The following SET_CONFIGURATION setup calls it once more. Six slot
+  boundaries leave at least 2.5 ms even if the first slot is partial.
+  The production-timer bench measured 2.504–3.009 ms across both speeds
+  and both mixed-speed arrangements.
 - UKP has a two-entry return stack. Use tail jumps to avoid a third nested
   CALL. Keep outgoing bytes contiguous, including the EOP timing. The shared
   `status_zlp` path tail-jumps to `rcvdt` after EOP/HIZ.

@@ -542,7 +542,11 @@ always @(posedge clk) begin
         if (timing_0)
           ukprdy <= 1'b0;
       end
-      S_WAIT: ;
+      S_WAIT: begin
+        // Start each port slot at a fixed bit phase, even after a speed change.
+        timing <= 0;
+        prescaler <= 0;
+      end
       S_LDI0: begin
         case(insth[5:4])
           2'b00 : wk[port] <= {inst_high,inst};            // LDI
