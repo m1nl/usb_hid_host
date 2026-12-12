@@ -86,7 +86,11 @@ module usb_hid_host #(
   input  wire        rom_b_clk
 );
 
-reg jtag_reset=0;
+`ifdef JTAG_DEBUG
+reg jtag_reset = 1'b0;
+`else
+wire jtag_reset = 1'b0;
+`endif
 
 wire [PORTS-1:0] full_speed;
 
@@ -384,9 +388,6 @@ always @(posedge clk) begin
   if (user_upd)
     jtag_reset <= user_q[0];
 end
-`else
-always @(*)
-  jtag_reset <= 1'b0;
 `endif
 
 endmodule

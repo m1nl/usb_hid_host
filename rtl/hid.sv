@@ -126,11 +126,11 @@ always @(posedge clk) begin
   end else begin
     if (save) begin
       case (addra)
-        4'd0 : vidreg[port][7:0] <= seldat;
-        4'd1 : vidreg[port][15:8] <= seldat;
-        4'd2 : pidreg[port][7:0] <= seldat;
-        4'd3 : pidreg[port][15:8] <= seldat;
-        4'd4 : tmp <= seldat;
+        3'd0 : vidreg[port][7:0] <= seldat;
+        3'd1 : vidreg[port][15:8] <= seldat;
+        3'd2 : pidreg[port][7:0] <= seldat;
+        3'd3 : pidreg[port][15:8] <= seldat;
+        3'd4 : tmp <= seldat;
         default : ;
       endcase
     end
@@ -162,14 +162,14 @@ end
 
 always @(posedge clk) begin
   case (addra)
-    4'd0 : load_data <= vid[7:0];
-    4'd1 : load_data <= vid[15:8];
-    4'd2 : load_data <= pid[7:0];
-    4'd3 : load_data <= pid[15:8];
-    4'd4 : load_data <= tmp;
-    4'd5 : load_data <= {5'b0, nexttype};
-    4'd6 : load_data <= report_mask_cfg[port][7:0];
-    4'd7 : load_data <= report_mask_cfg[port][15:8];
+    3'd0 : load_data <= vid[7:0];
+    3'd1 : load_data <= vid[15:8];
+    3'd2 : load_data <= pid[7:0];
+    3'd3 : load_data <= pid[15:8];
+    3'd4 : load_data <= tmp;
+    3'd5 : load_data <= {5'b0, nexttype};
+    3'd6 : load_data <= report_mask_cfg[port][7:0];
+    3'd7 : load_data <= report_mask_cfg[port][15:8];
     default: load_data <= 8'bxxxxxxxx;
   endcase
 end

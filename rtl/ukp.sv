@@ -489,7 +489,7 @@ always @(posedge clk) begin
             case (inst_high[1:0])
               2'b00: ;      // NOP
               2'b01: begin  // NEXTPORT
-                if(port == PORTS-1)
+                if (port == $bits(port)'(PORTS-1))
                   port <= 0;
                 else
                   port <= port + 1;
