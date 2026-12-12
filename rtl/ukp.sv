@@ -432,7 +432,6 @@ always @(posedge clk) begin
     nak <= 0;
     stall <= 1;
     eot <= 0;
-    ug <= 2'b00;
     interval <= 1;
     delay <= 1;
     ukpstb <= 1'b0;
@@ -691,7 +690,11 @@ always @(posedge clk) begin
       conct[tp] <= 0;
       connected[tp] <= 0;
       full_speed[tp] <= FULL_SPEED;
-      ug[tp] <= 1'b1;
+      // Release the lane on host reset or watchdog expiry. Firmware
+      // asserts a USB bus reset explicitly with OUT4.
+      ug[tp] <= 1'b0;
+      up[tp] <= FULL_SPEED;
+      um[tp] <= !FULL_SPEED;
     end
   end
 end

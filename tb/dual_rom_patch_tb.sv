@@ -30,6 +30,8 @@ module dual_rom_patch_tb;
       .rom_b_clk (port_b_clk)
   );
 
+  always @(negedge clk) if (reset && dut.usb_oe !== 2'b00) $fatal(1, "USB lane driven during ROM patch");
+
   task automatic patch_byte(input reg [10:0] target, input reg [7:0] value);
     address      = target;
     data_in      = value;
