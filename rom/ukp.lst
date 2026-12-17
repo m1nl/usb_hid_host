@@ -1045,23 +1045,23 @@ Address  Code    Source
 05f0              configure_gamepad:
 05f0    0f 5          load 5
 05f2    21 07         sub 7
-05f4    59 cd (668)      bz .map_xinput
+05f4    59 d6 (6b0)      bz .map_xinput
 05f6    0f 5          load 5
 05f8    21 03         sub 3
-05fa    49 cf (678)      bnz .map_done
+05fa    49 d8 (6c0)      bnz .map_done
 
 05fc    0f 1          load 1
 05fe    21 2d         sub 0x2d
 0600    49 c5 (628)      bnz .map_check_speedlink
 0602    0f 0          load 0
 0604    21 c8         sub 0xc8
-0606    49 ca (650)      bnz .map_generic
+0606    49 d2 (690)      bnz .map_generic
 0608    0f 3          load 3
 060a    21 90         sub 0x90
-060c    49 c9 (648)      bnz .map_8bitdo
+060c    49 d1 (688)      bnz .map_8bitdo
 060e    0f 2          load 2
 0610    21 20         sub 0x20
-0612    49 c9 (648)      bnz .map_8bitdo
+0612    49 d1 (688)      bnz .map_8bitdo
 0614    01 01         ldi 1
 0616    0c 5 0        save 5 0
 0619    01 02         ldi 0x02
@@ -1074,46 +1074,87 @@ Address  Code    Source
 0628              .map_check_speedlink:
 0628    0f 1          load 1
 062a    21 07         sub 0x07
-062c    49 ca (650)      bnz .map_generic
+062c    49 c9 (648)      bnz .map_check_android
 062e    0f 0          load 0
 0630    21 38         sub 0x38
-0632    49 ca (650)      bnz .map_generic
+0632    49 d2 (690)      bnz .map_generic
 0634    0f 3          load 3
 0636    21 22         sub 0x22
-0638    49 ca (650)      bnz .map_generic
+0638    49 d2 (690)      bnz .map_generic
 063a    0f 2          load 2
 063c    21 17         sub 0x17
-063e    49 ca (650)      bnz .map_generic
+063e    49 d2 (690)      bnz .map_generic
 0640    01 04         ldi 4
-0642    79 cb (658)      bjmp .map_standard_mask
+0642    79 d3 (698)      bjmp .map_standard_mask
 
+; Competition Pro Extra in Android mode (0079:181c). Pack buttons, X, Y.
 0644    0 0 0 0
-0648              .map_8bitdo:
-0648    01 02         ldi 2
-064a    79 cb (658)      bjmp .map_standard_mask
-064c    0 0 0 0
-0650              .map_generic:
-0650    01 00         ldi 0
-0652    0 0 0 0 0 0
-0658              .map_standard_mask:
-0658    0c 5 0        save 5 0
-065b    01 ff         ldi 0xff
-065d    0c 6 0        save 6 0
-0660    01 00         ldi 0
-0662    0c 7 0        save 7 0
-0665    07            ret
+0648              .map_check_android:
+0648    0f 1          load 1
+064a    49 cd (668)      bnz .map_check_thec64
+064c    0f 0          load 0
+064e    21 79         sub 0x79
+0650    49 d2 (690)      bnz .map_generic
+0652    0f 3          load 3
+0654    21 18         sub 0x18
+0656    49 d2 (690)      bnz .map_generic
+0658    0f 2          load 2
+065a    21 1c         sub 0x1c
+065c    49 d2 (690)      bnz .map_generic
+065e    01 05         ldi 5
+0660    0c 5 0        save 5 0
+0663    01 19         ldi 0x19
+0665    79 d4 (6a0)      bjmp .map_mask_low
 
-0666    0 0
-0668              .map_xinput:
-0668    01 03         ldi 3
-066a    0c 5 0        save 5 0
-066d    01 bd         ldi 0xbd
-066f    0c 6 0        save 6 0
-0672    01 02         ldi 0x02
-0674    0c 7 0        save 7 0
-0677    0
-0678              .map_done:
-0678    07            ret
+; THEC64 Joystick (1c59:0023/0024). Keep the shared-ID adapter bytes too.
+0667    0
+0668              .map_check_thec64:
+0668    21 1c         sub 0x1c
+066a    49 d2 (690)      bnz .map_generic
+066c    0f 0          load 0
+066e    21 59         sub 0x59
+0670    49 d2 (690)      bnz .map_generic
+0672    0f 3          load 3
+0674    49 d2 (690)      bnz .map_generic
+0676    0f 2          load 2
+0678    21 23         sub 0x23
+067a    59 d0 (680)      bz .map_thec64
+067c    21 01         sub 1
+067e    49 d2 (690)      bnz .map_generic
+0680
+0680              .map_thec64:
+0680    01 06         ldi 6
+0682    79 d3 (698)      bjmp .map_standard_mask
 
-0679    0 0 0 0 0 0 0
-0680              prgend:
+0684    0 0 0 0
+0688              .map_8bitdo:
+0688    01 02         ldi 2
+068a    79 d3 (698)      bjmp .map_standard_mask
+068c    0 0 0 0
+0690              .map_generic:
+0690    01 00         ldi 0
+0692    0 0 0 0 0 0
+0698              .map_standard_mask:
+0698    0c 5 0        save 5 0
+069b    01 ff         ldi 0xff
+069d    0 0 0
+06a0              .map_mask_low:
+06a0    0c 6 0        save 6 0
+06a3    01 00         ldi 0
+06a5    0c 7 0        save 7 0
+06a8    07            ret
+
+06a9    0 0 0 0 0 0 0
+06b0              .map_xinput:
+06b0    01 03         ldi 3
+06b2    0c 5 0        save 5 0
+06b5    01 bd         ldi 0xbd
+06b7    0c 6 0        save 6 0
+06ba    01 02         ldi 0x02
+06bc    0c 7 0        save 7 0
+06bf    0
+06c0              .map_done:
+06c0    07            ret
+
+06c1    0 0 0 0 0 0 0
+06c8              prgend:

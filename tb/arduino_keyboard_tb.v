@@ -174,6 +174,28 @@ module test;
     end
   endtask
 
+  // Wire byte zero is in the low bits. Include CRC strobes up to the UKP limit.
+  task joystick_report(input integer len, input reg [63:0] payload,
+                       input reg [9:0] expected);
+    integer i;
+    reg [9:0] actual;
+    begin
+      begin_packet;
+      for (i = 0; i < len; i = i + 1)
+        byte_in(i < 8 ? payload[i*8+:8] : 8'hff);
+      if (len < 16) byte_in(8'hff);
+      if (len < 15) byte_in(8'h00);
+      end_packet; tick;
+      actual = {dut.game_l[0], dut.game_r[0], dut.game_u[0], dut.game_d[0],
+                dut.game_y[0], dut.game_x[0], dut.game_b[0], dut.game_a[0],
+                dut.game_sta[0], dut.game_sel[0]};
+      if (full_report !== 1'b1 || typ !== 3 || actual !== expected)
+        $fatal(1, "Joystick len=%0d data=%h valid=%b outputs=%b expected=%b",
+               len, payload, full_report, actual, expected);
+      tick;
+    end
+  endtask
+
   integer profile;
   reg [15:0] vendor, product;
 
@@ -234,7 +256,40 @@ module test;
     gamepad_config(16'h2dc8, 16'h9020, 0, 3'd1, 16'h0302);
     gamepad_config(16'h2dc8, 16'h310a, 0, 3'd2, 16'h00ff);
     gamepad_config(16'h0738, 16'h2217, 0, 3'd4, 16'h00ff);
+    joystick_report(3, 24'h7f0002, 10'b1000_0001_00);
     gamepad_config(16'h0738, 16'h2218, 0, 3'd0, 16'h00ff);
+
+    gamepad_config(16'h0079, 16'h181c, 0, 3'd5, 16'h0019);
+    joystick_report(9, 64'h000080_00ff_0800_08, 10'b0110_0001_00);
+    joystick_report(9, 64'h000080_ff00_0800_01, 10'b1001_0010_00);
+    joystick_report(9, 64'h000080_8080_0800_10, 10'b0000_0100_00);
+    joystick_report(9, 64'h000080_8080_0800_02, 10'b0000_1000_00);
+    joystick_report(9, 64'h000080_8080_0800_00, 10'b0000_0000_00);
+    gamepad_config(16'h0079, 16'h181d, 0, 3'd0, 16'h00ff);
+
+    gamepad_config(16'h040b, 16'h6533, 0, 3'd0, 16'h00ff);
+    joystick_report(4, 32'hff09_ff00, 10'b1001_1001_00);
+    gamepad_config(16'h0810, 16'he501, 0, 3'd0, 16'h00ff);
+    joystick_report(3, 24'h06_8080, 10'b0000_0110_00);
+    // Generic five-byte reports still produce a strobe regardless of layout.
+    begin_packet;
+    repeat (5) byte_in(8'h80);
+    byte_in(8'hff); byte_in(8'h00);
+    end_packet; tick;
+    if (full_report !== 1'b1 || typ !== 3) $fatal(1, "Missing generic gamepad report");
+    tick;
+
+    gamepad_config(16'h0079, 16'h0011, 0, 3'd0, 16'h00ff);
+    joystick_report(7, 64'h00_30_2f_7fff_7f7f01, 10'b0100_0001_11);
+    joystick_report(8, 64'h00_00_0f_7f7f_7f7f01, 10'b0000_0000_00);
+    joystick_report(16, 64'h00_00_4f_007f_7f7f01, 10'b0010_0010_00);
+
+    gamepad_config(16'h1c59, 16'h0023, 0, 3'd6, 16'h00ff);
+    joystick_report(8, 64'h00_00_2f_808080_00ff, 10'b0110_0001_00);
+    gamepad_config(16'h1c59, 16'h0024, 0, 3'd6, 16'h00ff);
+    joystick_report(8, 64'h00_00_4f_808080_ff00, 10'b1001_0010_00);
+    joystick_report(3, 24'h01_7ffe, 10'b0100_0001_00);
+    gamepad_config(16'h1c59, 16'h0026, 0, 3'd0, 16'h00ff);
     gamepad_config(16'h2dc8, 16'h9020, 1, 3'd3, 16'h02bd);
     $display("PASS gamepad profile selection and report masks");
     $finish;

@@ -72,7 +72,10 @@ Directions and primary buttons are bit vectors indexed by port. For example, `ga
 | Pi-top keyboard/trackpad (`1c40:04d4`) | Device-specific keyboard and trackpad polling, with a read of the media-key endpoint to keep reports flowing. |
 | TMK ADB converter (`feed:0adb`) | Device-specific keyboard and mouse polling and report handling. |
 | Arduino and SparkFun AVR keyboards | The microcode recognizes VIDs `2341` and `1b4f` with the standard CDC association layout (`02/00/00`), across PIDs. It uses IN endpoint 4 and expects report ID 2 followed by the eight-byte keyboard payload. The standard Caterina layout (`02/02/01`) is excluded. |
-| Gamepads | Includes Xbox 360-compatible initialization, device-specific 8BitDo mappings and endpoints, a mapping for the SpeedLink COMPETITION PRO Extra, and a fallback for common report layouts. The 8BitDo Micro has a dedicated D-Input profile (`2dc8:9020`). |
+| Gamepads | Xbox 360-compatible initialization and device-specific 8BitDo mappings, including the Micro in D-Input mode (`2dc8:9020`). |
+| SpeedLink Competition Pro Extra | PC (`0738:2217`) uses bytes 0/1/2 for buttons/X/Y. Android (`0079:181c`) uses bytes 0/3/4 and maps button bits 3/0/4/1 to A/B/X/Y. PS3 mode is unsupported. |
+| Generic joysticks | For 3–4 byte reports, use X/Y in bytes 0/1 and A/B/X/Y in byte 2 bits 0–3 (legacy Competition Pro and simple DB9 adapters). Other lengths retain the SNES-style mapping, which needs bytes 3/4 for axes and 5/6 for buttons. |
+| THEC64 (`1c59:0023`, `1c59:0024`) | Same button and length rules as generic joysticks, with X/Y always in bytes 0/1. This also handles the three-byte adapter. The long-report layout is provisional. |
 
 The AVR keyboard profile assumes CDC is enabled, the HID interface uses endpoint 4, and Keyboard is the sole HID report producer. Other interface orders, report IDs, and NKRO layouts can require another profile.
 
@@ -134,7 +137,7 @@ The UKP instruction ROM has 2,048 byte-wide entries and an 11-bit address. Each 
 | `START`, `IN`, `IN_STATUS` | Mark a receive transaction, sample packets, and handle empty control status packets. |
 | `WAIT`, `CALL`, `RET`, `B*` | Schedule work and control execution. |
 
-`SAVE` copies a received byte into addresses 0–4. `LOAD` reads those registers back into W. Addresses 0–3 hold VID and PID in little-endian order, and address 4 holds a temporary descriptor byte. `LOAD 5` reads the current port's type. `SAVE 5` writes the port's gamepad profile from W (0 generic, 1 8BitDo Micro, 2 8BitDo D-Input, 3 X-Input, 4 SpeedLink). Addresses 6 and 7 hold the low and high bytes of the port's report mask. `SAVE` writes those bytes from W and `LOAD` reads them back. `OUTR` can serialize W, interrupt token fields with computed CRC5, and the CRC16 bytes for `SET_PROTOCOL`.
+`SAVE` copies a received byte into addresses 0–4. `LOAD` reads those registers back into W. Addresses 0–3 hold VID and PID in little-endian order, and address 4 holds a temporary descriptor byte. `LOAD 5` reads the current port's type. `SAVE 5` writes the port's gamepad profile from W (0 generic, 1 8BitDo Micro, 2 8BitDo D-Input, 3 X-Input, 4 SpeedLink PC, 5 SpeedLink Android, 6 THEC64). Addresses 6 and 7 hold the low and high bytes of the port's report mask. `SAVE` writes those bytes from W and `LOAD` reads them back. `OUTR` can serialize W, interrupt token fields with computed CRC5, and the CRC16 bytes for `SET_PROTOCOL`.
 
 The scheduler alternates ports every 0.5 ms. During enumeration and polling, each active port receives a full-speed SOF or a low-speed keep-alive every 1 ms. The SOF frame number stays at zero.
 

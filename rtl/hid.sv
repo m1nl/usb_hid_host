@@ -83,6 +83,8 @@ localparam [2:0] GAME_8BIT_MICRO = 3'd1;
 localparam [2:0] GAME_8BIT       = 3'd2;
 localparam [2:0] GAME_XINPUT    = 3'd3;
 localparam [2:0] GAME_SPEEDLINK = 3'd4;
+localparam [2:0] GAME_SPEEDLINK_ANDROID = 3'd5;
+localparam [2:0] GAME_THEC64 = 3'd6;
 
 reg [7:0] dat [0:7];  // data in last response (up to 8 bytes, wraps-around)
 reg [3:0] rcvct;
@@ -261,6 +263,8 @@ end
 
 // module outputs
 reg [2:0] hat;
+// At full_report, rcvct has already been adjusted for the CRC.
+wire short_joystick = rcvct == 4'd3 || rcvct == 4'd4;
 
 always @(*) begin
   {key_modifiers, key_0, key_1, key_2, key_3, key_4, key_5} = {8'h00, 8'h00, 8'h00, 8'h00, 8'h00, 8'h00, 8'h00};
@@ -329,26 +333,32 @@ always @(*) begin
           game_extra = {(|dat[3]), dat[2][0], (|dat[4]), dat[2][1]};
         end
       end
-      GAME_SPEEDLINK: begin  // SpeedLink COMPETITION PRO Extra
-        {game_y, game_x, game_b, game_a} = {dat[0][2], dat[0][0], dat[0][3], dat[0][1]};
+      GAME_SPEEDLINK, GAME_SPEEDLINK_ANDROID: begin
+        // Both profiles pack buttons, X, Y. Android uses wire bytes 0, 3, 4.
+        if (game_profile[port] == GAME_SPEEDLINK_ANDROID)
+          {game_y, game_x, game_b, game_a} = {dat[0][1], dat[0][4], dat[0][0], dat[0][3]};
+        else
+          {game_y, game_x, game_b, game_a} = {dat[0][2], dat[0][0], dat[0][3], dat[0][1]};
 
         {game_l, game_r} = {dat[1][7:6] == 2'b00, dat[1][7:6] == 2'b11};
         {game_u, game_d} = {dat[2][7:6] == 2'b00, dat[2][7:6] == 2'b11};
       end
       default: begin
-        // A typical report layout:
-        // - d[3] is X axis (0: left, 255: right)
-        // - d[4] is Y axis
-        // - d[5][7:4] is buttons YBAX
-        // - d[6][5:4] is buttons START, SELECT
+        if (short_joystick || game_profile[port] == GAME_THEC64) begin
+          {game_l, game_r} = {dat[0][7:6] == 2'b00, dat[0][7:6] == 2'b11};
+          {game_u, game_d} = {dat[1][7:6] == 2'b00, dat[1][7:6] == 2'b11};
+        end else begin
+          {game_l, game_r} = {dat[3][7:6] == 2'b00, dat[3][7:6] == 2'b11};
+          {game_u, game_d} = {dat[4][7:6] == 2'b00, dat[4][7:6] == 2'b11};
+        end
 
-        {game_l, game_r} = {dat[3][7:6] == 2'b00, dat[3][7:6] == 2'b11};
-        {game_u, game_d} = {dat[4][7:6] == 2'b00, dat[4][7:6] == 2'b11};
-
-        {game_a, game_b} = {dat[5][5], dat[5][6]};
-        {game_x, game_y} = {dat[5][4], dat[5][7]};
-
-        {game_sel, game_sta} = {dat[6][4], dat[6][5]};
+        if (short_joystick) begin  // DB9 adapters and legacy Competition Pro
+          {game_y, game_x, game_b, game_a} = dat[2][3:0];
+        end else begin  // SNES-style pads and THEC64
+          {game_a, game_b} = {dat[5][5], dat[5][6]};
+          {game_x, game_y} = {dat[5][4], dat[5][7]};
+          {game_sel, game_sta} = {dat[6][4], dat[6][5]};
+        end
       end
     endcase
   end

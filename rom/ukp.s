@@ -977,7 +977,7 @@ configure_gamepad:
 .map_check_speedlink:
     load 1
     sub 0x07
-    bnz .map_generic
+    bnz .map_check_android
     load 0
     sub 0x38
     bnz .map_generic
@@ -990,6 +990,42 @@ configure_gamepad:
     ldi 4
     bjmp .map_standard_mask
 
+; Competition Pro Extra in Android mode (0079:181c). Pack buttons, X, Y.
+.map_check_android:
+    load 1
+    bnz .map_check_thec64
+    load 0
+    sub 0x79
+    bnz .map_generic
+    load 3
+    sub 0x18
+    bnz .map_generic
+    load 2
+    sub 0x1c
+    bnz .map_generic
+    ldi 5
+    save 5 0
+    ldi 0x19
+    bjmp .map_mask_low
+
+; THEC64 Joystick (1c59:0023/0024). Keep the shared-ID adapter bytes too.
+.map_check_thec64:
+    sub 0x1c
+    bnz .map_generic
+    load 0
+    sub 0x59
+    bnz .map_generic
+    load 3
+    bnz .map_generic
+    load 2
+    sub 0x23
+    bz .map_thec64
+    sub 1
+    bnz .map_generic
+.map_thec64:
+    ldi 6
+    bjmp .map_standard_mask
+
 .map_8bitdo:
     ldi 2
     bjmp .map_standard_mask
@@ -998,6 +1034,7 @@ configure_gamepad:
 .map_standard_mask:
     save 5 0
     ldi 0xff
+.map_mask_low:
     save 6 0
     ldi 0
     save 7 0
