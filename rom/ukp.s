@@ -124,8 +124,7 @@ read_configuration:
     call set_config
 
 ; IN(1,0), ACK()
-    ldi 64
-    call control_in10
+    call control_status10
     bstall connerr        ; mandatory configuration request
 
 ; skip HID initialization for Xbox 360-compatbile controllers
@@ -137,9 +136,19 @@ read_configuration:
     call set_idle
 
 ; IN(1,0), ACK()
-    ldi 64
-    call control_in10
+    call control_status10
 
+; Keep the CDC + keyboard profile (class 2) and boot HID interfaces.
+; Non-boot HID gamepads can NAK the descriptor status or SET_PROTOCOL.
+    load 4                ; interface class
+    dec
+    dec
+    bz hid_setup
+    load 5                ; interface subclass must be 1 for boot HID
+    bz init_finished
+    dec
+    bnz init_finished
+hid_setup:
 
 ; Read the first nine report-descriptor bytes; contents remain unused.
 ; GET_DESCRIPTOR (HID, 1, 0)
@@ -162,8 +171,7 @@ get_hid_report_ready:
     call set_protocol
 
 ; IN(1,0), ACK()
-    ldi 64
-    call control_in10
+    call control_status10
 
     bjmp init_finished
 
@@ -471,6 +479,8 @@ sendack:
     hiz
     ret
 
+frame:
+    wait
 sof:
     be connerr
     bnf keep_alive
@@ -483,6 +493,8 @@ keep_alive:
     hiz
     ret
 
+control_status10:
+    ldi 64
 control_in10:
     call frame
     call in10
@@ -503,9 +515,5 @@ status_zlp:
     out4 0x03             ; EOP
     hiz                   ; release bus for the device handshake
     bjmp rcvdt            ; receive handshake; tail jump preserves return stack
-
-frame:
-    wait
-    bjmp sof
 
 prgend:
