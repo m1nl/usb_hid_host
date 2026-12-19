@@ -253,6 +253,11 @@ do_config:
     ldi 64
     call control_in10
 
+; Non-boot HID gamepads use fixed layouts. Skip the optional report
+; descriptor read and SET_PROTOCOL, which can NAK indefinitely.
+    load 5
+    sub 3
+    bz init_finished
 
 ; Read the first nine report-descriptor bytes; contents remain unused.
 ; GET_DESCRIPTOR (HID, 1, 0)
@@ -268,7 +273,6 @@ read_get_hid_report:
     bnz read_get_hid_report
     call status_read10
 get_hid_report_ready:
-
 
 ; SET_PROTOCOL(boot), interface 0.
     call setup_frame10

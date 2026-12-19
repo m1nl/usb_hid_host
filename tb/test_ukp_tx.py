@@ -108,8 +108,8 @@ def data_packet(pid, payload):
     return [pid, *payload, checksum & 255, checksum >> 8]
 
 
-def interface(number, protocol, ep, alternate=0):
-    return [9, 4, number, alternate, 1, 3, 1, protocol, 0,
+def interface(number, protocol, ep, alternate=0, subclass=1):
+    return [9, 4, number, alternate, 1, 3, subclass, protocol, 0,
             9, 0x21, 0x11, 0x01, 0, 1, 0x22, 90, 0,
             7, 5, 0x80 | ep, 3, 8, 0, 4]
 
@@ -200,6 +200,7 @@ def check_enumeration(work, image, labels, speed):
          [(0, "ok"), (1, "timeout")], [1, 1]),
         ("keyboard-only", interface(0, 1, 1), [(0, "ok"), (1, "setup_stall")], [1, 1]),
         ("mouse-only", interface(0, 2, 1), [(0, "ok")], [1, 1]),
+        ("non-boot gamepad", interface(0, 0, 1, subclass=0), [], [1, 1]),
         ("TMK legacy", interface(0, 1, 1) + interface(1, 2, 2) + interface(2, 0, 3),
          [(0, "ok")], [2, 1]),
     ]
@@ -248,7 +249,8 @@ def check_enumeration(work, image, labels, speed):
         setup(1, [0x21, 0x0a, 0, 0, 0, 0, 0, 0])
         exchange(token(0), status)
         exchange([0x80, 0xd2])
-        read_descriptor(0x22, [0] * 9)
+        if protocols:
+            read_descriptor(0x22, [0] * 9)
 
         for iface, outcome in protocols:
             setup(1, [0x21, 0x0b, 0, 0, iface, 0, 0, 0], stall if outcome == "setup_stall" else ack)

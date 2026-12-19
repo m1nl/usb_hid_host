@@ -277,16 +277,21 @@ Address  Code    Source
 015e    01 40         ldi 64
 0160    08 a2 (510)      call control_in10
 
+; Non-boot HID gamepads use fixed layouts. Skip the optional report
+; descriptor read and SET_PROTOCOL, which can NAK indefinitely.
+0162    0f 5          load 5
+0164    21 03         sub 3
+0166    59 38 (1c0)      bz init_finished
 
 ; Read the first nine report-descriptor bytes; contents remain unused.
 ; GET_DESCRIPTOR (HID, 1, 0)
-0162    08 ad (568)      call setup_frame10
-0164    08 63 (318)      call get_hid_report
-0166    01 48         ldi 72                ; receive 9 bytes of data from device
-0168    02            start                 ; mark start of read transaction
+0168    08 ad (568)      call setup_frame10
+016a    08 63 (318)      call get_hid_report
+016c    01 48         ldi 72                ; receive 9 bytes of data from device
+016e    02            start                 ; mark start of read transaction
 ;
 ; IN(1,0), ACK() - read but ignore contents
-0169    0 0 0 0 0 0 0
+016f    0
 0170              read_get_hid_report:
 0170    08 a2 (510)      call control_in10
 0172    39 2f (178)      bstall get_hid_report_ready
@@ -294,7 +299,6 @@ Address  Code    Source
 0176    08 48 (240)      call status_read10
 0178
 0178              get_hid_report_ready:
-
 
 ; SET_PROTOCOL(boot), interface 0.
 0178    08 ad (568)      call setup_frame10
