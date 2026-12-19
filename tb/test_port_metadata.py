@@ -22,9 +22,9 @@ def main():
         (work / "other").mkdir()
         (work / "usb_hid_host_rom.mem").write_text("5a\n" + "00\n" * 2047)
         (work / "other/ukp.mem").write_text("c3\n" + "00\n" * 2047)
-        for defines in ([], ["-DALTERNATE_ROM"]):
+        for options in ([], ["-DALTERNATE_ROM"], ["-Pport_metadata_tb.SWAP_AB_XY=1"]):
             subprocess.run(
-                ["iverilog", "-g2012", "-s", "port_metadata_tb", *defines,
+                ["iverilog", "-g2012", "-s", "port_metadata_tb", *options,
                  "-o", "metadata.vvp", *SOURCES],
                 cwd=work, check=True,
             )

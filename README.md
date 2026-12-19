@@ -34,7 +34,7 @@ The top-level module instantiates its own ROM. Make the generated image availabl
 | `KEYBOARD_SUPPORT` | `1` | Enable keyboard decoding. |
 | `MOUSE_SUPPORT` | `1` | Enable mouse decoding. |
 | `GAME_SUPPORT` | `1` | Enable gamepad decoding. |
-| `XINPUT_SWAP_AB_XY` | `0` | Set to `1` to swap A/B and X/Y for X-Input devices. |
+| `SWAP_AB_XY` | `0` | Set to `1` to swap A/B and X/Y for all gamepad profiles on both ports. |
 | `MEMORY_FILE` | `"usb_hid_host_rom.mem"` | Initialization file for the internal microcode ROM. |
 | `DUAL_ROM` | `0` | Set to `1` for the writable dual-port microcode memory described below. |
 

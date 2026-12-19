@@ -1,7 +1,9 @@
 `timescale 1ns / 1ps
 
 // Drive the UKP receive interface and check the public report and port outputs.
-module port_metadata_tb;
+module port_metadata_tb #(
+    parameter SWAP_AB_XY = 0
+);
   reg               clk = 0;
   reg               reset = 1;
   reg               selected_port = 0;
@@ -22,6 +24,8 @@ module port_metadata_tb;
   wire signed [7:0] mouse_dy;
   wire        [1:0] game_a;
   wire        [1:0] game_b;
+  wire        [1:0] game_x;
+  wire        [1:0] game_y;
   wire        [7:0] game_extra;
 
   always #5 clk = ~clk;
@@ -33,8 +37,9 @@ module port_metadata_tb;
 `endif
   usb_hid_host #(
 `ifdef ALTERNATE_ROM
-      .MEMORY_FILE("other/ukp.mem")
+      .MEMORY_FILE("other/ukp.mem"),
 `endif
+      .SWAP_AB_XY (SWAP_AB_XY)
   ) dut (
       .clk           (clk),
       .reset         (reset),
@@ -50,6 +55,8 @@ module port_metadata_tb;
       .mouse_dy      (mouse_dy),
       .game_a        (game_a),
       .game_b        (game_b),
+      .game_x        (game_x),
+      .game_y        (game_y),
       .game_extra    (game_extra)
   );
 
@@ -144,18 +151,22 @@ module port_metadata_tb;
     save_config(5, 1);
     save_config(6, 8'h02);
     save_config(7, 8'h03);
-    send_report(0, 3'd7, 80'h00_00_00_00_01_01_13_01_00_00, 10);
-    send_report(1, 3'd3, 80'h03_c2_00_00_00_00_00_00_0f_00, 10);
-    if ({port_connected, game_a, game_b, game_extra} !== {2'b11, 2'b01, 2'b10, 8'hff})
-      $fatal(1, "Gamepad states were not independent");
+    // X-Input A+Y on port 0 and 8BitDo Micro B+X on port 1.
+    send_report(0, 3'd7, 80'h00_00_00_00_01_01_93_01_00_00, 10);
+    send_report(1, 3'd3, 80'h03_ca_00_00_00_00_00_00_0f_00, 10);
+    if ({game_a, game_b, game_x, game_y} !== (SWAP_AB_XY ? 8'b10_01_01_10 : 8'b01_10_10_01))
+      $fatal(1, "Incorrect face buttons with SWAP_AB_XY=%0d", SWAP_AB_XY);
+    if ({port_connected, game_extra} !== {2'b11, 8'hff}) $fatal(1, "Gamepad states were not independent");
 
     connected = 2'b01;
     repeat (2) @(negedge clk);
-    if ({port_connected, game_a, game_b, game_extra} !== {2'b01, 2'b01, 2'b00, 8'h0f})
+    if ({game_a, game_b, game_x, game_y} !== (SWAP_AB_XY ? 8'b00_01_01_00 : 8'b01_00_00_01))
+      $fatal(1, "Port 1 unplug altered port 0 buttons or left port 1 buttons pressed");
+    if ({port_connected, game_extra} !== {2'b01, 8'h0f})
       $fatal(1, "Port 1 unplug did not clear just its own gamepad state");
     connection_error = 2'b01;
     repeat (2) @(negedge clk);
-    if ({port_connected, game_a, game_b, game_extra} !== 14'd0)
+    if ({port_connected, game_a, game_b, game_x, game_y, game_extra} !== 18'd0)
       $fatal(1, "Port 0 error did not clear its gamepad state");
 
     $display("PASS report ports, connection bits, gamepads and ROM file");

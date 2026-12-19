@@ -23,7 +23,7 @@ module usb_hid_host_dual #(
   parameter MOUSE_SUPPORT = 0,
   parameter DEBUG = 1,  // 0: off, 1: port 0, 2: port 1
   parameter DEBUG_MODE = 0,  // 0: HID reports, 1: connection status, 2: USB line transitions
-  parameter XINPUT_SWAP_AB_XY = 1
+  parameter SWAP_AB_XY = 1
 ) (
   input wire clk,
   input wire reset,
@@ -101,7 +101,7 @@ usb_hid_host #(
   .PORTS(2),
   .FULL_SPEED(FULL_SPEED),
   .MOUSE_SUPPORT(MOUSE_SUPPORT),
-  .XINPUT_SWAP_AB_XY(XINPUT_SWAP_AB_XY)
+  .SWAP_AB_XY(SWAP_AB_XY)
 ) host (
   .clk(usb_clk),
   .reset(usb_reset),

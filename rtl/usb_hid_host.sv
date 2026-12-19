@@ -27,7 +27,7 @@ module usb_hid_host #(
   parameter KEYBOARD_SUPPORT = 1,
   parameter MOUSE_SUPPORT = 1,
   parameter GAME_SUPPORT = 1,
-  parameter XINPUT_SWAP_AB_XY = 0,  // swap A/B and X/Y for all XInput devices
+  parameter SWAP_AB_XY = 0,  // swap A/B and X/Y for all gamepad profiles
   parameter MEMORY_FILE = "usb_hid_host_rom.mem",
   parameter DUAL_ROM = 0
 ) (
@@ -207,7 +207,7 @@ hid #(
   .KEYBOARD_SUPPORT(KEYBOARD_SUPPORT),
   .MOUSE_SUPPORT(MOUSE_SUPPORT),
   .GAME_SUPPORT(GAME_SUPPORT),
-  .XINPUT_SWAP_AB_XY(XINPUT_SWAP_AB_XY)
+  .SWAP_AB_XY(SWAP_AB_XY)
 ) hid1 (
   .clk(clk),
   .reset(reset),

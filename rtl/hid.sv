@@ -26,7 +26,7 @@ module hid #(
   parameter KEYBOARD_SUPPORT = 1,
   parameter MOUSE_SUPPORT = 1,
   parameter GAME_SUPPORT = 1,
-  parameter XINPUT_SWAP_AB_XY = 0  // swap A/B and X/Y for all XInput devices
+  parameter SWAP_AB_XY = 0  // swap A/B and X/Y for all gamepad profiles
 ) (
   input wire clk,    // 60MHz clock when FULL_SPEED=1, otherwise 12MHz
   input wire reset,  // reset
@@ -316,10 +316,7 @@ always @(*) begin
       end
       GAME_XINPUT: begin  // Xbox 360 - compatible (X-Input)
         if (dat[0] == 8'h00) begin  // valid pad data
-          if (XINPUT_SWAP_AB_XY)
-            {game_x, game_y, game_a, game_b} = dat[2][7:4];  // swap X/Y and A/B
-          else
-            {game_y, game_x, game_b, game_a} = dat[2][7:4];  // buttons
+          {game_y, game_x, game_b, game_a} = dat[2][7:4];  // buttons
           {game_sel, game_sta} = {dat[1][5], dat[1][4]};   // - +
 
           {game_r, game_l, game_d, game_u} = {dat[1][3:0]};  // d-pad
@@ -376,6 +373,9 @@ always @(*) begin
         end
       end
     endcase
+
+    if (SWAP_AB_XY)
+      {game_a, game_b, game_x, game_y} = {game_b, game_a, game_y, game_x};
   end
 end
 
