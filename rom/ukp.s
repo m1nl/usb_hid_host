@@ -156,17 +156,16 @@ xinput_init:
 ; XINPUT_INIT (1)
     call setup_frame10
     call xinput_magic
+    bstall init_finished  ; optional SETUP stalled or timed out
+    bnak init_finished    ; skip the data stage on NAK
     ldi 160               ; receive 20 bytes of data from device
     start                 ; mark start of read transaction
 
 ; IN(1,0), ACK() - read but ignore contents
 read_xinput_magic:
     call control_in10
-    bstall xinput_magic_ready
+    bstall init_finished
     bnz read_xinput_magic
-
-
-xinput_magic_ready:
 
 ; ---- initialization finished
 init_finished:
@@ -397,7 +396,8 @@ rcvdt_eop:
     hiz                   ; ensure delay before next transaction
     ret
 
-setup00:
+setup_frame00:
+    call frame
     outb 0x80             ; SYNC
     outb 0x2d             ; PID
     outb 0x00             ; ADDR:ENDP=0:0
@@ -406,7 +406,8 @@ setup00:
     hiz
     ret
 
-setup10:
+setup_frame10:
+    call frame
     outb 0x80             ; SYNC
     outb 0x2d             ; PID
     outb 0x01             ; ADDR:ENDP=1:0
@@ -500,16 +501,6 @@ status_zlp:
     out4 0x03             ; EOP
     hiz                   ; release bus for the device handshake
     bjmp rcvdt            ; receive handshake; tail jump preserves return stack
-
-setup_frame00:
-    call frame
-    call setup00
-    ret
-
-setup_frame10:
-    call frame
-    call setup10
-    ret
 
 frame:
     wait
