@@ -281,7 +281,7 @@ Address  Code    Source
 ; descriptor read and SET_PROTOCOL, which can NAK indefinitely.
 0162    0f 5          load 5
 0164    21 03         sub 3
-0166    59 38 (1c0)      bz init_finished
+0166    59 dc (6e0)      bz switch_init
 
 ; Read the first nine report-descriptor bytes; contents remain unused.
 ; GET_DESCRIPTOR (HID, 1, 0)
@@ -1175,5 +1175,43 @@ Address  Code    Source
 06d8              .map_done:
 06d8    07            ret
 
+; 8BitDo M30 2.4G in Switch mode uses the shared Pro Controller ID.
+; A single NO_TIMEOUT command enables input after a cold start.
 06d9    0 0 0 0 0 0 0
-06e0              prgend:
+06e0              switch_init:
+06e0    0f 1          load 1
+06e2    21 05         sub 0x05              ; VID 057e
+06e4    49 38 (1c0)      bnz init_finished
+06e6    0f 0          load 0
+06e8    21 7e         sub 0x7e
+06ea    49 38 (1c0)      bnz init_finished
+06ec    0f 3          load 3
+06ee    21 20         sub 0x20              ; PID 2009
+06f0    49 38 (1c0)      bnz init_finished
+06f2    0f 2          load 2
+06f4    21 09         sub 0x09
+06f6    49 38 (1c0)      bnz init_finished
+
+; Keep the report ID, three button bytes and the upper stick bits.
+06f8    01 07         ldi 7                 ; GAME_SWITCH_PRO
+06fa    0c 5 0        save 5 0
+06fd    01 b9         ldi 0xb9              ; bytes 0, 3, 4, 5, 7
+06ff    0c 6 0        save 6 0
+0702    01 01         ldi 1                 ; byte 8
+0704    0c 7 0        save 7 0
+
+0707    08 9b (4d8)      call frame
+0709    08 7e (3f0)      call out1x_not8bitdo  ; OUT to address 1, endpoint 2
+070b    06 80         outb 0x80             ; SYNC
+070d    06 c3         outb 0xc3             ; DATA0
+070f    06 80         outb 0x80             ; USB command report
+0711    06 04         outb 0x04             ; NO_TIMEOUT
+0713    06 9e         outb 0x9e             ; CRC16
+0715    06 4c         outb 0x4c
+0717    03 03         out4 0x03             ; EOP
+0719    05            hiz
+071a    08 6e (370)      call rcvdt            ; optional command, continue polling on failure
+071c    79 38 (1c0)      bjmp init_finished
+
+071e    0 0
+0720              prgend:

@@ -85,6 +85,7 @@ localparam [2:0] GAME_XINPUT    = 3'd3;
 localparam [2:0] GAME_SPEEDLINK = 3'd4;
 localparam [2:0] GAME_SPEEDLINK_ANDROID = 3'd5;
 localparam [2:0] GAME_THEC64 = 3'd6;
+localparam [2:0] GAME_SWITCH_PRO = 3'd7;
 
 reg [7:0] dat [0:7];  // data in last response (up to 8 bytes, wraps-around)
 reg [3:0] rcvct;
@@ -331,6 +332,20 @@ always @(*) begin
 
           // l2, l1, r2, r1
           game_extra = {(|dat[3]), dat[2][0], (|dat[4]), dat[2][1]};
+        end
+      end
+      GAME_SWITCH_PRO: begin  // Report 0x30, wire bytes 0, 3, 4, 5, 7, 8
+        if (dat[0] == 8'h30 && rcvct >= 4'd9) begin
+          {game_a, game_b, game_x, game_y} = dat[1][3:0];
+          {game_sta, game_sel} = dat[2][1:0];
+          // M30 Z, L, C, R occupy the LT, LB, RT, RB slots.
+          game_extra = {dat[3][6], dat[3][7], dat[1][6], dat[1][7]};
+
+          // The M30 sends its D-pad as the packed 12-bit left stick.
+          game_l = dat[3][3] || dat[4][3:2] == 2'b00;
+          game_r = dat[3][2] || dat[4][3:2] == 2'b11;
+          game_u = dat[3][1] || dat[5][7:6] == 2'b11;
+          game_d = dat[3][0] || dat[5][7:6] == 2'b00;
         end
       end
       GAME_SPEEDLINK, GAME_SPEEDLINK_ANDROID: begin

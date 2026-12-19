@@ -62,6 +62,20 @@ module tx_tb #(
   always #5 clk = ~clk;
 
   always @(negedge clk) begin
+    if (enumerate_device && hid_dut.full_report && hid_dut.typ == 3)
+      $display(
+          "GAME %b %b %b %b",
+          {
+            hid_dut.game_l, hid_dut.game_r, hid_dut.game_u, hid_dut.game_d
+          },
+          {
+            hid_dut.game_a, hid_dut.game_b, hid_dut.game_x, hid_dut.game_y
+          },
+          {
+            hid_dut.game_sel, hid_dut.game_sta
+          },
+          hid_dut.game_extra
+      );
     if (enumerate_device && hid_dut.full_report)
       $display(
           "REPORT %0d %02x %02x %01x %02x %02x",

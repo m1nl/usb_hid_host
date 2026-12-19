@@ -182,6 +182,34 @@ def check_set_address(work, image, labels):
         assert f"STOP {stop:03x}" in log, (name, log)
 
 
+def switch_reports():
+    # Each tuple gives the wire payload and the expected L R U D, A B X Y,
+    # Select Start, and Z L C R bits. Only the first nine bytes are decoded.
+    neutral = "0000 0000 00 0000"
+    yield bytes.fromhex("81 02").ljust(64, b"\0"), neutral
+    for fields, expected in [
+        ("08 00 00 00 08 7f", "0000 1000 00 0000"),  # A
+        ("04 00 00 00 08 7f", "0000 0100 00 0000"),  # B
+        ("40 00 00 00 08 7f", "0000 0000 00 0010"),  # C
+        ("02 00 00 00 08 7f", "0000 0010 00 0000"),  # X
+        ("01 00 00 00 08 7f", "0000 0001 00 0000"),  # Y
+        ("00 00 40 00 08 7f", "0000 0000 00 1000"),  # Z
+        ("00 00 80 00 08 7f", "0000 0000 00 0100"),  # L
+        ("80 00 00 00 08 7f", "0000 0000 00 0001"),  # R
+        ("00 01 00 00 08 7f", "0000 0000 10 0000"),  # Select
+        ("00 02 00 00 08 7f", "0000 0000 01 0000"),  # Start
+        ("00 00 00 00 08 ff", "0010 0000 00 0000"),  # Up
+        ("00 00 00 00 08 00", "0001 0000 00 0000"),  # Down
+        ("00 00 00 00 00 7f", "1000 0000 00 0000"),  # Left
+        ("00 00 00 f0 0f 7f", "0100 0000 00 0000"),  # Right
+        ("00 00 0a 00 08 7f", "1010 0000 00 0000"),  # Digital up-left
+        ("00 00 05 00 08 7f", "0101 0000 00 0000"),  # Digital down-right
+        ("00 00 00 00 08 7f", neutral),
+    ]:
+        yield bytes.fromhex("30 da 71 " + fields).ljust(64, b"\0"), expected
+    yield bytes.fromhex("30 da 71 ff ff ff 00 08"), neutral  # Missing Y
+
+
 def check_enumeration(work, image, labels, speed):
     scenarios = [
         ("combo with no matching VID/PID", interface(0, 1, 1) + interface(1, 2, 2),
@@ -204,12 +232,16 @@ def check_enumeration(work, image, labels, speed):
         ("TMK legacy", interface(0, 1, 1) + interface(1, 2, 2) + interface(2, 0, 3),
          [(0, "ok")], [2, 1]),
     ]
+    if speed:
+        scenarios.append(("Switch Pro", interface(0, 0, 1, subclass=0), [], []))
     entry = 0x7f0
     program = image + [0] * (entry - len(image)) + EOP + [0x79, labels["initialise"] >> 3]
 
     for name, descriptors, protocols, endpoints in scenarios:
         max_packet = 64 if speed and name not in ("mouse-only", "TMK legacy") else 8
         vid_pid = [0xed, 0xfe, 0xdb, 0x0a] if name == "TMK legacy" else [0x34, 0x12, 0xcd, 0xab]
+        if name == "Switch Pro":
+            vid_pid = [0x7e, 0x05, 0x09, 0x20]
         device = [18, 1, 0, 2, 0, 0, 0, max_packet, *vid_pid, 0, 1, 0, 0, 0, 1]
         config = [9, 2, 9 + len(descriptors), 0, len(descriptors) // 25, 1, 0, 0x80, 50] + descriptors
         ack, nak, stall, status = [0xd2], [0x5a], [0x1e], data_packet(0x4b, [])
@@ -247,8 +279,16 @@ def check_enumeration(work, image, labels, speed):
         exchange([0x80, 0xd2])
 
         setup(1, [0x21, 0x0a, 0, 0, 0, 0, 0, 0])
-        exchange(token(0), status)
-        exchange([0x80, 0xd2])
+        if name == "Switch Pro":
+            exchange(token(0), stall)  # M30 stalls SET_IDLE
+            exchange(token(2, 0xe1))
+            exchange([0x80, *data_packet(0xc3, [0x80, 0x04])], ack)
+            for index, (payload, _) in enumerate(switch_reports()):
+                exchange(token(1), data_packet(0xc3 if index % 2 == 0 else 0x4b, payload))
+                exchange([0x80, 0xd2])
+        else:
+            exchange(token(0), status)
+            exchange([0x80, 0xd2])
         if protocols:
             read_descriptor(0x22, [0] * 9)
 
@@ -288,6 +328,10 @@ def check_enumeration(work, image, labels, speed):
             exchange(token(endpoint), nak)
         write_responses(work, responses)
         log = verify(work, program, expected, name, "+enumerate_device", f"+entry={entry:x}")
+        if name == "Switch Pro":
+            games = [line for line in log.splitlines() if line.startswith("GAME ")]
+            assert games == ["GAME " + bits for _, bits in switch_reports()], games
+            print("PASS Switch Pro initialization and M30 controls")
         if name == "combo with no matching VID/PID":
             reports = [line for line in log.splitlines() if line.startswith("REPORT ")]
             assert reports == ["REPORT 1 02 04 0 00 00", "REPORT 2 00 00 1 06 fe",

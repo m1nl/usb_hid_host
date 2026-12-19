@@ -257,7 +257,7 @@ do_config:
 ; descriptor read and SET_PROTOCOL, which can NAK indefinitely.
     load 5
     sub 3
-    bz init_finished
+    bz switch_init
 
 ; Read the first nine report-descriptor bytes; contents remain unused.
 ; GET_DESCRIPTOR (HID, 1, 0)
@@ -1068,5 +1068,42 @@ configure_gamepad:
     save 7 0
 .map_done:
     ret
+
+; 8BitDo M30 2.4G in Switch mode uses the shared Pro Controller ID.
+; A single NO_TIMEOUT command enables input after a cold start.
+switch_init:
+    load 1
+    sub 0x05              ; VID 057e
+    bnz init_finished
+    load 0
+    sub 0x7e
+    bnz init_finished
+    load 3
+    sub 0x20              ; PID 2009
+    bnz init_finished
+    load 2
+    sub 0x09
+    bnz init_finished
+
+; Keep the report ID, three button bytes and the upper stick bits.
+    ldi 7                 ; GAME_SWITCH_PRO
+    save 5 0
+    ldi 0xb9              ; bytes 0, 3, 4, 5, 7
+    save 6 0
+    ldi 1                 ; byte 8
+    save 7 0
+
+    call frame
+    call out1x_not8bitdo  ; OUT to address 1, endpoint 2
+    outb 0x80             ; SYNC
+    outb 0xc3             ; DATA0
+    outb 0x80             ; USB command report
+    outb 0x04             ; NO_TIMEOUT
+    outb 0x9e             ; CRC16
+    outb 0x4c
+    out4 0x03             ; EOP
+    hiz
+    call rcvdt            ; optional command, continue polling on failure
+    bjmp init_finished
 
 prgend:
