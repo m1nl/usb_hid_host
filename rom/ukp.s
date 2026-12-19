@@ -39,45 +39,28 @@ w200ms:
 ; ---- enumeration sequence
     call reset            ; reset device
 
-; GET_DESCRIPTOR (Device, 0)
+; GET_DESCRIPTOR (Device, 0) - probe at address 0
     call setup_frame00
     call get_device
-    ldi 128               ; receive 16 bytes of data from device
+    ldi 128               ; receive up to 16 bytes of data from device
     start                 ; mark start of read transaction
 
-; IN(0,0), ACK(), device descriptor
-    call read_control00
-; the buffer wraps, start reading from byte 8
-    save 0 0              ; idVendor lsb
-    save 1 1              ; idVendor msb
-    save 2 2              ; idProduct lsb
-    save 3 3              ; idProduct msb
-    call status_read00    ; complete control read after saving descriptor bytes
+; IN(0,0), ACK() - read only the first packet, even if empty
+    call frame
+    call in00
+    call rcvdt2
+    bnak connerr          ; retry enumeration if the device is busy
+    bstall connerr        ; STALL or receive timeout
+    call sendack
 
-; GET_DESCRIPTOR (Configuration, 0)
-    call setup_frame00
-    call get_config
-    ldi 144               ; receive up to 18 bytes of data from device
-    start                 ; mark start of read transaction
-
-; IN(0,0), ACK(), configuration descriptor
-    call read_control00
-; the buffer wraps, start reading from byte 14
-    save 4 6               ; interface class
-    save 5 7               ; interface sub-class
-    save 6 0               ; interface protocol
-    call status_read00    ; complete control read before the next reset/request
-
-; if the device is unsupported or DFU, go to start to make it timeout
-    load 14
-    bz cstart
-
-; ---- initialization sequence
-    call reset            ; reset device again
+; ---- reset device again
+    call reset            ; end the probe without an OUT status stage
 
 ; SET_ADDRESS (0, 1)
     call setup_frame00
     call set_address
+    bnak connerr          ; retry enumeration if SETUP failed
+    bstall connerr
 
 ; IN(0,0), ACK()
 wait_set_address:
@@ -85,14 +68,56 @@ wait_set_address:
     call in00
     call rcvdt
     bnak wait_set_address
+    bstall connerr        ; do not ACK a STALL or timeout
     call sendack
 
 ; SET_ADDRESS recovery: the first wait may cover only a partial frame.
-; Together with SET_CONFIGURATION's wait below, cross three frame boundaries
+; Together with GET_DESCRIPTOR's wait below, cross three frame boundaries
 ; to allow at least 2ms after the status ACK, maintaining SOF/keep-alive traffic.
 address_recovery:
     call frame
     call frame
+
+; GET_DESCRIPTOR (Device, 0)
+    call setup_frame10
+    call get_device
+    ldi 128               ; keep the first 16 descriptor bytes for VID/PID
+    start                 ; mark start of read transaction
+
+; IN(1,0), ACK(), device descriptor
+read_device:
+    call control_in10
+    bstall connerr
+    bnz read_device
+; the buffer wraps, start reading from byte 8
+    save 0 0              ; idVendor lsb
+    save 1 1              ; idVendor msb
+    save 2 2              ; idProduct lsb
+    save 3 3              ; idProduct msb
+    call status_read10    ; complete control read after saving descriptor bytes
+
+; GET_DESCRIPTOR (Configuration, 0)
+    call setup_frame10
+    call get_config
+    ldi 144               ; receive up to 18 bytes of data from device
+    start                 ; mark start of read transaction
+
+; IN(1,0), ACK(), configuration descriptor
+read_configuration:
+    call control_in10
+    bstall connerr
+    bnz read_configuration
+; the buffer wraps, start reading from byte 14
+    save 4 6               ; interface class
+    save 5 7               ; interface sub-class
+    save 6 0               ; interface protocol
+    call status_read10    ; finish the configuration descriptor read
+
+; if the device is unsupported or DFU, go to start to make it timeout
+    load 14
+    bz cstart
+
+; ---- initialization sequence
 
 ; SET_CONFIGURATION (1, 1)
     call setup_frame10
@@ -210,22 +235,9 @@ w40ms:
     bnz w40ms
     ret
 
-; OUT status stage for control reads made before SET_ADDRESS.
-; Descriptor bytes must be saved first: receiving can change the report buffer.
+; OUT status stage for control reads at address 1.
+; Save descriptor bytes first because receiving can change the report buffer.
 ; Keep calls at most two deep, matching the UKP return stack.
-status_read00:
-    call frame
-    outb 0x80             ; SYNC
-    outb 0xe1             ; PID=OUT
-    outb 0x00             ; ADDR:ENDP=0:0
-    outb 0x10             ; + CRC5
-    out4 0x03             ; EOP
-    hiz
-    call status_zlp
-    bnak status_read00    ; busy: retry the same DATA1 status transaction
-    bstall connerr        ; STALL or receive timeout: restart enumeration
-    ret
-
 status_read10:
     call frame
     outb 0x80             ; SYNC
@@ -238,7 +250,7 @@ status_read10:
     bnak status_read10    ; busy: retry the same DATA1 status transaction
     bstall connerr        ; STALL or receive timeout: restart enumeration
     ret
-get_device:               ; get device descriptor of (0,0)
+get_device:               ; request device descriptor at address 0 or 1
     outb 0x80             ; SYNC
     outb 0xc3             ; PID=DATA0
     outb 0x80             ; bmRequestType=80
@@ -247,18 +259,18 @@ get_device:               ; get device descriptor of (0,0)
     outb 0x01             ; Desc Type=1 (device)
     outb 0x00             ; Language ID=0
     outb 0x00             ;
-    outb 0x10             ; wLength=16
+    outb 0x40             ; wLength=64
     outb 0x00
-    outb 0xe1             ; CRC16
+    outb 0xdd             ; CRC16
     outb 0x94
     out4 0x03             ; EOP
     hiz
     bjmp rcvdt
 
-get_config:               ; get config descriptor of (0,0)
+get_config:               ; get config descriptor at address 1
     outb 0x80             ; SYNC
     outb 0xc3             ; PID=DATA0
-    outb 0x80             ; bmRequestType=0
+    outb 0x80             ; bmRequestType=80
     outb 0x06             ; bRequest=6 (Get_Descriptor)
     outb 0x00             ; Desc Index=0
     outb 0x02             ; Desc Type=2 (configuration)
@@ -481,17 +493,7 @@ control_in10:
 control_in10_ready:
     ret
 
-read_control00:
-    call frame
-    call in00
-    call rcvdt2
-    bnak read_control00
-    bstall connerr
-    call sendack
-    bnz read_control00
-    ret
-
-; Shared control-read status data packet, following an OUT token to endpoint 0.
+; OUT(1,0), DATA1() - send an empty status packet after the OUT token.
 ; The caller checks the handshake flags for ACK, NAK retry, or STALL/timeout.
 status_zlp:
     outb 0x80             ; SYNC
