@@ -120,6 +120,38 @@ def write_responses(work, responses):
     (work / "usb_responses.mem").write_text("".join(f"{byte:02x}\n" for byte in response_image))
 
 
+def check_xinput_init(work, image, labels):
+    # Start just after SET_CONFIGURATION with the X-Input type selected.
+    entry = 0x7f0
+    program = image + [0] * (entry - len(image)) + EOP + [
+        0x31, 7, CALL, labels["configure_gamepad"] >> 3, 0x79, labels["xinput_init"] >> 3]
+    ack, nak, stall = [0xd2], [0x5a], [0x1e]
+    setup = [
+        token(2, 0xe1), [0x80, *data_packet(0xc3, [1, 3, 2])],
+        token(0, 0x2d), [0x80, *data_packet(0xc3, [0xc1, 1, 0, 1, 0, 0, 20, 0])],
+    ]
+    # Neutral 20-byte interrupt report from the 8BitDo M30 receiver (045e:028e).
+    report = bytes.fromhex("00 14 00 00 00 00 80 00 7f 00 80 00 7f 00 00 00 00 00 00 00")
+    for name, setup_reply, data_replies in [
+        ("SETUP STALL", stall, []),
+        ("SETUP NAK", nak, []),
+        ("SETUP timeout", [], []),
+        ("IN STALL", ack, [stall]),
+        ("IN success", ack, [data_packet(0x4b, range(20))]),
+        ("split IN", ack, [data_packet(0x4b, range(8)), data_packet(0xc3, range(8, 16)),
+                           data_packet(0x4b, range(16, 20))]),
+    ]:
+        expected = setup.copy()
+        for reply in data_replies:
+            expected.append(token(0))
+            if reply != stall:
+                expected.append([0x80, *ack])
+        expected.extend([token(1), [0x80, *ack]])
+        write_responses(work, [ack, setup_reply, *data_replies, data_packet(0xc3, report)])
+        log = verify(work, program, expected, f"X-Input {name}", "+enumerate_device", f"+entry={entry:x}")
+        assert log.count("REPORT 3 ") == 1, (name, log)
+
+
 def check_set_address(work, image, labels):
     entry = 0x7f0
     program = image + [0] * (entry - len(image)) + EOP + [0x79, labels["initialise"] >> 3]
@@ -172,12 +204,12 @@ def check_enumeration(work, image, labels, speed):
          [(0, "ok")], [2, 1]),
     ]
     entry = 0x7f0
-    program = image + [0] * (entry - len(image)) + EOP + [0x79, labels["enumerate"] >> 3]
+    program = image + [0] * (entry - len(image)) + EOP + [0x79, labels["initialise"] >> 3]
 
     for name, descriptors, protocols, endpoints in scenarios:
         max_packet = 64 if speed and name not in ("mouse-only", "TMK legacy") else 8
         vid_pid = [0xed, 0xfe, 0xdb, 0x0a] if name == "TMK legacy" else [0x34, 0x12, 0xcd, 0xab]
-        device = [18, 1, 0, 2, 0, 0, 0, max_packet, *vid_pid, 0, 1, 0, 0]
+        device = [18, 1, 0, 2, 0, 0, 0, max_packet, *vid_pid, 0, 1, 0, 0, 0, 1]
         config = [9, 2, 9 + len(descriptors), 0, len(descriptors) // 25, 1, 0, 0x80, 50] + descriptors
         ack, nak, stall, status = [0xd2], [0x5a], [0x1e], data_packet(0x4b, [])
         responses = []
@@ -192,22 +224,23 @@ def check_enumeration(work, image, labels, speed):
             exchange([0x80, 0x2d, address, 0xe8 if address else 0x10])
             exchange([0x80, *data_packet(0xc3, payload)], response)
 
-        def read_descriptor(kind, descriptor, address=0):
+        def read_descriptor(kind, descriptor):
             request_type = 0x81 if kind == 0x22 else 0x80
-            setup(address, [request_type, 6, 0, kind, 0, 0, len(descriptor), 0])
-            token_field = [address, 0xe8 if address else 0x10]
-            for index in range(0, len(descriptor), max_packet):
+            length = 64 if kind == 1 else len(descriptor)
+            setup(1, [request_type, 6, 0, kind, 0, 0, length, 0])
+            # The host keeps 16 device bytes but ACKs the entire last packet.
+            for index in range(0, 16 if kind == 1 else length, max_packet):
                 pid = 0x4b if index // max_packet % 2 == 0 else 0xc3
-                exchange([0x80, 0x69, *token_field], data_packet(pid, descriptor[index:index + max_packet]))
+                exchange(token(0), data_packet(pid, descriptor[index:index + max_packet]))
                 exchange([0x80, 0xd2])
-            exchange([0x80, 0xe1, *token_field])
+            exchange(token(0, 0xe1))
             exchange([0x80, *status], ack)
 
-        read_descriptor(1, device)
-        read_descriptor(2, config[:18])
         setup(0, [0, 5, 1, 0, 0, 0, 0, 0])
         exchange([0x80, 0x69, 0, 0x10], status)
         exchange([0x80, 0xd2])
+        read_descriptor(1, device)
+        read_descriptor(2, config[:18])
         setup(1, [0, 9, 1, 0, 0, 0, 0, 0])
         exchange(token(0), status)
         exchange([0x80, 0xd2])
@@ -215,7 +248,7 @@ def check_enumeration(work, image, labels, speed):
         setup(1, [0x21, 0x0a, 0, 0, 0, 0, 0, 0])
         exchange(token(0), status)
         exchange([0x80, 0xd2])
-        read_descriptor(0x22, [0] * 9, address=1)
+        read_descriptor(0x22, [0] * 9)
 
         for iface, outcome in protocols:
             setup(1, [0x21, 0x0b, 0, 0, iface, 0, 0, 0], stall if outcome == "setup_stall" else ack)
@@ -274,6 +307,9 @@ def main():
         for speed in (0, 1):
             run(["iverilog", "-g2012", "-s", "tx_tb", f"-Ptx_tb.FULL_SPEED={speed}", "-o", "tx.vvp",
                  ROOT / "rtl/ukp.sv", ROOT / "rtl/hid.sv", ROOT / "rtl/usb_hid_host_rom.v", ROOT / "tb/ukp_tx_tb.sv"], cwd=work)
+            if speed:
+                check_xinput_init(work, image, labels)
+                print("PASS X-Input vendor request and first interrupt poll")
             check_transmission(work, image, labels)
             check_set_address(work, image, labels)
             print(f"PASS SET_ADDRESS at FULL_SPEED={speed}")

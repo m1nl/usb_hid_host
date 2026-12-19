@@ -9,7 +9,7 @@ handling and microcode selection of gamepad profiles and masks.
 `python3 tb/test_port_metadata.py` checks that the two ports can use different
 gamepad profiles at the same time.
 
-Run the cocotb synthetic keyboard test with Verilator from the repository root:
+Run the cocotb device tests with Verilator from the repository root.
 
 ```sh
 python3 -m venv venv
@@ -18,6 +18,8 @@ python -m pip install -r tb/requirements.txt
 make -C tb
 ```
 
-The test enumerates a full-speed boot keyboard on port 0 and checks the first
-input report for keyboard type (`typ == 1`), Left Shift, and A. Open `tb/dump.vcd`
-in GTKWave to inspect the bus and decoded outputs.
+The keyboard test enumerates a full-speed boot keyboard on port 0 and checks
+the first report for keyboard type (`typ == 1`), Left Shift, and A. The M30
+test returns an empty first probe packet, then checks the second reset,
+addressed descriptor reads, vendor IN STALL and first gamepad report.
+Open `tb/dump.vcd` in GTKWave to inspect the bus and decoded outputs.

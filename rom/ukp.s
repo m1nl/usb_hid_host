@@ -43,7 +43,20 @@ cstart2:
     dec
     bnz .disconnectedwait
     call doresetwithkeepalive
-    bjmp enumerate
+
+; Probe at address 0. ACK just the first packet, even if empty, then reset.
+    call setup_frame00
+    call get_device
+    ldi 128
+    start
+    call frame
+    call in00
+    call rcvdt2
+    bnak connerr
+    bstall connerr
+    call sendack
+    call doresetwithkeepalive
+    bjmp initialise
 
 
 ; Reset one port while keeping the other supplied with SoF / keepalive
@@ -75,28 +88,28 @@ enumerate:
 ; ---- enumeration sequence
 
 ; GET_DESCRIPTOR (Device, 0)
-    call setup_frame00
+    call setup_frame10
     call get_device
-    ldi 128               ; receive 16 bytes of data from device
+    ldi 128               ; keep the first 16 bytes of the descriptor
     start                 ; mark start of read transaction
 
-; IN(0,0), ACK(), device descriptor
-    call read_control00
+; IN(1,0), ACK(), device descriptor
+    call read_descriptor10
 ; the buffer wraps, start reading from byte 8
     save 0 0              ; idVendor lsb
     save 1 1              ; idVendor msb
     save 2 2              ; idProduct lsb
     save 3 3              ; idProduct msb
-    call status_read00    ; complete control read after saving descriptor bytes
+    call status_read10    ; complete control read after saving descriptor bytes
 
 ; GET_DESCRIPTOR (Configuration, 0)
-    call setup_frame00
+    call setup_frame10
     call get_config
     ldi 144               ; receive up to 18 bytes of data from device
     start                 ; mark start of read transaction
 
-; IN(0,0), ACK(), configuration descriptor
-    call read_control00
+; IN(1,0), ACK(), configuration descriptor
+    call read_descriptor10
 ; the buffer wraps, start reading from byte 14
 ;    save 4 6               ; interface class
 ;    save 5 7               ; interface sub-class
@@ -183,13 +196,13 @@ enumerate:
     save 7 0
 
 .continue:
-    call status_read00    ; complete control read before the next reset/request
+    call status_read10    ; finish the configuration descriptor read
 ; if the device is unsupported or DFU, go to start to make it timeout
     load 5
     bz cstart
 
 ; ---- initialization sequence
-    call doresetwithkeepalive            ; reset device again
+    bjmp do_config
 
 initialise:
 ; SET_ADDRESS (0, 1)
@@ -208,12 +221,15 @@ wait_set_address:
     bstall connerr        ; STALL, timeout or malformed status: do not ACK
     call sendack
 
-; Three frames including setup_frame10 span six half-ms boundaries.
+; Three frames including descriptor setup_frame10 span six half-ms boundaries.
 ; Even a partial first slot leaves at least 2.5 ms after the status ACK.
 address_recovery:
     call frame
     call frame
 
+    bjmp enumerate
+
+do_config:
 ; SET_CONFIGURATION (1, 1)
     call setup_frame10
     call set_config
@@ -297,17 +313,16 @@ xinput_init:
 ; XINPUT_INIT (1)
     call setup_frame10
     call xinput_magic
+    bstall init_finished  ; optional SETUP stalled or timed out
+    bnak init_finished    ; skip the data stage unless SETUP succeeded
     ldi 160               ; receive 20 bytes of data from device
-    start                 ; mark start of read transaction
 
 ; IN(1,0), ACK() - read but ignore contents
 read_xinput_magic:
+    start                 ; discard each packet, keeping the remaining count in W
     call control_in10
-    bstall xinput_magic_ready
+    bstall init_finished
     bnz read_xinput_magic
-
-
-xinput_magic_ready:
 
 ; ---- initialization finished
 init_finished:
@@ -394,7 +409,7 @@ status_read10:
     bnak status_read10    ; busy: retry the same DATA1 status transaction
     bstall connerr        ; STALL or receive timeout: restart enumeration
     ret
-get_device:               ; get device descriptor of (0,0)
+get_device:               ; request device descriptor
     outb 0x80             ; SYNC
     outb 0xc3             ; PID=DATA0
     outb 0x80             ; bmRequestType=80
@@ -403,9 +418,9 @@ get_device:               ; get device descriptor of (0,0)
     outb 0x01             ; Desc Type=1 (device)
     outb 0x00             ; Language ID=0
     outb 0x00             ;
-    outb 0x10             ; wLength=16
+    outb 0x40             ; wLength=64
     outb 0x00
-    outb 0xe1             ; CRC16
+    outb 0xdd             ; CRC16
     outb 0x94
     out4 0x03             ; EOP
     hiz
@@ -821,14 +836,14 @@ boot_mouse_retry:
     bnz boot_mouse_status
     ret
 
-read_control00:
+read_descriptor10:
     call frame
-    call in00
+    call in10
     call rcvdt2
-    bnak read_control00
+    bnak read_descriptor10
     bstall connerr
     call sendack
-    bnz read_control00
+    bnz read_descriptor10
     ret
 
 ; Shared control-read status data packet, following an OUT token to endpoint 0.

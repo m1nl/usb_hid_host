@@ -24,6 +24,11 @@ CONFIG_DESCRIPTOR = (
 REPORT_DESCRIPTOR = bytes.fromhex("05 01 09 06 a1 01 05 07 19")  # First nine bytes requested
 KEYBOARD_REPORT = bytes.fromhex("02 00 04 00 00 00 00 00")  # Left Shift + A
 
+# 8BitDo M30 2.4G receiver with the pad off (045e:028e).
+M30_DEVICE = bytes.fromhex("12 01 00 02 ff ff ff 40 5e 04 8e 02 14 01 01 02 03 01")
+M30_CONFIG = bytes.fromhex("09 02 8b 00 04 01 00 a0 fa 09 04 00 00 02 ff 5d 01 00")
+M30_REPORT = bytes.fromhex("00 14 00 00 00 00 80 00 7f 00 80 00 7f 00 00 00 00 00 00 00")
+
 
 def data_packet(pid, payload=b""):
     crc = 0xFFFF
@@ -43,7 +48,7 @@ def token(pid, address, endpoint=0):
     return bytes([pid]) + (field | ((crc ^ 0x1F) << 11)).to_bytes(2, "little")
 
 
-class BootKeyboard:
+class UsbDevice:
     def __init__(self, usb):
         self.usb = usb
 
@@ -59,11 +64,12 @@ class BootKeyboard:
         await self.exchange(token(SETUP, address))
         await self.exchange(data_packet(DATA0, bytes(request)), reply)
 
-    async def read_descriptor(self, address, request_type, descriptor_type, payload):
-        await self.setup(address, [request_type, 6, 0, descriptor_type, 0, 0, len(payload), 0])
-        await self.exchange(token(IN, address), data_packet(DATA1, payload))
+    async def read_descriptor(self, request_type, descriptor_type, payload):
+        length = 64 if descriptor_type == 1 else len(payload)
+        await self.setup(1, [request_type, 6, 0, descriptor_type, 0, 0, length, 0])
+        await self.exchange(token(IN, 1), data_packet(DATA1, payload))
         await self.exchange(ACK)
-        await self.exchange(token(OUT, address))
+        await self.exchange(token(OUT, 1))
         await self.exchange(data_packet(DATA1), ACK)
 
     async def control_write(self, address, request):
@@ -71,22 +77,35 @@ class BootKeyboard:
         await self.exchange(token(IN, address), data_packet(DATA1))
         await self.exchange(ACK)
 
+    async def enumerate_device(self, probe, device, config):
+        await self.setup(0, [0x80, 6, 0, 1, 0, 0, 64, 0])
+        await self.exchange(token(IN, 0), data_packet(DATA1, probe))
+        await self.exchange(ACK)
+        # A second reset must follow the first probe packet, even for a ZLP.
+        await RisingEdge(self.usb.dut.usb_oe)
+        for _ in range(4):
+            await self.usb.bit_times(1)
+            assert self.usb.dut.usb_oe.value and self.usb.sample() == self.usb.SE0
+        await self.control_write(0, [0, 5, 1, 0, 0, 0, 0, 0])  # SET_ADDRESS
+        await self.read_descriptor(0x80, 1, device)
+        await self.read_descriptor(0x80, 2, config[:18])
+        await self.control_write(1, [0, 9, 1, 0, 0, 0, 0, 0])  # SET_CONFIGURATION
 
-async def check_keyboard_report(dut):
+
+async def check_report(dut, report_type):
     await RisingEdge(dut.full_report)
     await ReadOnly()
-    assert int(dut.typ.value) == 1, "Expected keyboard type"
+    assert int(dut.typ.value) == report_type
     assert int(dut.report_port.value) == 0
     assert int(dut.port_connected.value) == 0b01
     assert int(dut.connerr.value) == 0
-    assert int(dut.key_modifiers.value) == KEYBOARD_REPORT[0]
-    assert int(dut.key_0.value) == KEYBOARD_REPORT[2]
+    if report_type == 1:
+        assert int(dut.key_modifiers.value) == KEYBOARD_REPORT[0]
+        assert int(dut.key_0.value) == KEYBOARD_REPORT[2]
 
 
-@cocotb.test(timeout_time=3, timeout_unit="ms")
-async def test_usb_hid_host_keyboard(dut):
+async def start_host(dut):
     usb = UsbLineDriver(dut)
-    keyboard = BootKeyboard(usb)
     dut.reset.value = 1
     usb.drive(usb.J)
     cocotb.start_soon(Clock(dut.clk, 16666, unit="ps").start())
@@ -94,17 +113,33 @@ async def test_usb_hid_host_keyboard(dut):
     dut.reset.value = 0
     await FallingEdge(dut.clk)
     assert int(dut.typ.value) == 0
+    return UsbDevice(usb)
 
-    await keyboard.read_descriptor(0, 0x80, 1, DEVICE_DESCRIPTOR[:16])
-    await keyboard.read_descriptor(0, 0x80, 2, CONFIG_DESCRIPTOR[:18])
-    await keyboard.control_write(0, [0, 5, 1, 0, 0, 0, 0, 0])  # SET_ADDRESS
-    await keyboard.control_write(1, [0, 9, 1, 0, 0, 0, 0, 0])  # SET_CONFIGURATION
+
+@cocotb.test(timeout_time=3, timeout_unit="ms")
+async def test_usb_hid_host_keyboard(dut):
+    keyboard = await start_host(dut)
+    await keyboard.enumerate_device(DEVICE_DESCRIPTOR, DEVICE_DESCRIPTOR, CONFIG_DESCRIPTOR)
     await keyboard.control_write(1, [0x21, 0x0A, 0, 0, 0, 0, 0, 0])  # SET_IDLE
-    await keyboard.read_descriptor(1, 0x81, 0x22, REPORT_DESCRIPTOR)
+    await keyboard.read_descriptor(0x81, 0x22, REPORT_DESCRIPTOR)
     await keyboard.control_write(1, [0x21, 0x0B, 0, 0, 0, 0, 0, 0])  # SET_PROTOCOL (boot)
     await keyboard.setup(1, [0x21, 0x0B, 0, 0, 1, 0, 0, 0], STALL)  # No mouse interface
 
-    report = cocotb.start_soon(check_keyboard_report(dut))
+    report = cocotb.start_soon(check_report(dut, 1))
     await keyboard.exchange(token(IN, 1, endpoint=1), data_packet(DATA0, KEYBOARD_REPORT))
     await keyboard.exchange(ACK)
+    await report
+
+
+@cocotb.test(timeout_time=3, timeout_unit="ms")
+async def test_m30_empty_probe(dut):
+    pad = await start_host(dut)
+    await pad.enumerate_device(b"", M30_DEVICE, M30_CONFIG)
+    await pad.exchange(token(OUT, 1, endpoint=2))
+    await pad.exchange(data_packet(DATA0, bytes([1, 3, 2])), ACK)
+    await pad.setup(1, [0xc1, 1, 0, 1, 0, 0, 20, 0])
+    await pad.exchange(token(IN, 1), STALL)
+    report = cocotb.start_soon(check_report(dut, 3))
+    await pad.exchange(token(IN, 1, endpoint=1), data_packet(DATA0, M30_REPORT))
+    await pad.exchange(ACK)
     await report

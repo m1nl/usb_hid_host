@@ -141,7 +141,9 @@ The UKP instruction ROM has 2,048 byte-wide entries and an 11-bit address. Each 
 
 The scheduler alternates ports every 0.5 ms. During enumeration and polling, each active port receives a full-speed SOF or a low-speed keep-alive every 1 ms. The SOF frame number stays at zero.
 
-The microcode completes descriptor control reads with OUT status and allows at least 2.5 ms after the SET_ADDRESS status stage before sending the next setup to the new address. X-Input devices follow a device-specific initialization path.
+After the first reset, the host requests up to 64 bytes of the device descriptor at address 0. It ACKs the first data packet, even if empty, and resets the device again without an OUT status stage. This avoids repeating IN requests after an empty probe from the 8BitDo M30 receiver.
+
+The host then assigns address 1 and waits at least 2.5 ms after the SET_ADDRESS status stage. It requests up to 64 device descriptor bytes again, keeping the first 16 for VID/PID extraction, and reads 18 configuration descriptor bytes. Both reads at address 1 finish with OUT status. X-Input devices follow a device-specific initialization path.
 
 Regenerate the listing, hex memory image, and raw binary after editing `ukp.s`:
 
@@ -183,7 +185,7 @@ python3 tb/test_ukp_tx.py
 
 These check control-read status, address recovery at both speeds, writable microcode readback and execution, AVR keyboard classification and report decoding, per-port metadata, transmit CRCs, fixed boot-composite polling, and disconnect release events. The address-recovery test uses the production frame timer.
 
-The cocotb test drives D+/D− through enumeration and the first boot keyboard report. It checks `typ == 1`, the source port, and decoded Left Shift + A. Run it with Verilator and cocotb:
+The cocotb tests drive D+/D− through enumeration and the first report. They check a boot keyboard sending Left Shift + A and an M30 receiver returning an empty probe packet and a vendor request STALL. Run them with Verilator and cocotb.
 
 ```sh
 python3 -m venv venv
