@@ -146,7 +146,11 @@ The scheduler alternates ports every 0.5 ms. During enumeration and polling, eac
 
 After the first reset, the host requests up to 64 bytes of the device descriptor at address 0. It ACKs the first data packet, even if empty, and resets the device again without an OUT status stage. This avoids repeating IN requests after an empty probe from the 8BitDo M30 receiver.
 
-The host then assigns address 1 and waits at least 2.5 ms after the SET_ADDRESS status stage. It requests up to 64 device descriptor bytes again, keeping the first 16 for VID/PID extraction, and reads 18 configuration descriptor bytes. Both reads at address 1 finish with OUT status. X-Input devices follow a device-specific initialization path.
+The host then assigns address 1 and waits at least 2.5 ms after the SET_ADDRESS status stage. It requests up to 64 device descriptor bytes again, keeping the first 16 for VID/PID extraction, and reads 18 configuration descriptor bytes. Both reads at address 1 finish with OUT status.
+
+For all X-Input devices, the host sends the LED command and requests 20 bytes from the vendor interface. After receiving all 20 bytes, it sends a zero-length DATA1 packet on endpoint 0 to complete the OUT status stage before polling. If the vendor request stalls or times out during setup or data transfer, the host skips the status stage and starts polling.
+
+The LED command and vendor OUT status both retry on every NAK. ACK, STALL, or a receive timeout ends the loop. The host then proceeds to the vendor request after the LED command, or to polling after OUT status. A device that keeps returning NAK can delay input polling on both ports indefinitely because they share one sequencer.
 
 Regenerate the listing, hex memory image, and raw binary after editing `ukp.s`:
 

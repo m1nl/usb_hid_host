@@ -126,30 +126,42 @@ def check_xinput_init(work, image, labels):
     program = image + [0] * (entry - len(image)) + EOP + [
         0x31, 7, CALL, labels["configure_gamepad"] >> 3, 0x79, labels["xinput_init"] >> 3]
     ack, nak, stall = [0xd2], [0x5a], [0x1e]
-    setup = [
-        token(2, 0xe1), [0x80, *data_packet(0xc3, [1, 3, 2])],
-        token(0, 0x2d), [0x80, *data_packet(0xc3, [0xc1, 1, 0, 1, 0, 0, 20, 0])],
-    ]
+    led = [token(2, 0xe1), [0x80, *data_packet(0xc3, [1, 3, 2])]]
+    setup = [token(0, 0x2d), [0x80, *data_packet(0xc3, [0xc1, 1, 0, 1, 0, 0, 20, 0])]]
     # Neutral 20-byte interrupt report from the 8BitDo M30 receiver (045e:028e).
     report = bytes.fromhex("00 14 00 00 00 00 80 00 7f 00 80 00 7f 00 00 00 00 00 00 00")
-    for name, setup_reply, data_replies in [
-        ("SETUP STALL", stall, []),
-        ("SETUP NAK", nak, []),
-        ("SETUP timeout", [], []),
-        ("IN STALL", ack, [stall]),
-        ("IN success", ack, [data_packet(0x4b, range(20))]),
-        ("split IN", ack, [data_packet(0x4b, range(8)), data_packet(0xc3, range(8, 16)),
-                           data_packet(0x4b, range(16, 20))]),
-    ]:
-        expected = setup.copy()
+
+    def check(name, led_replies, setup_reply, data_replies, status_replies):
+        expected = led * len(led_replies) + setup
         for reply in data_replies:
             expected.append(token(0))
-            if reply != stall:
+            if reply and reply != stall:
                 expected.append([0x80, *ack])
+        for _ in status_replies:
+            expected.extend([token(0, 0xe1), [0x80, *data_packet(0x4b, [])]])
         expected.extend([token(1), [0x80, *ack]])
-        write_responses(work, [ack, setup_reply, *data_replies, data_packet(0xc3, report)])
+        responses = [*led_replies, setup_reply, *data_replies, *status_replies, data_packet(0xc3, report)]
+        write_responses(work, responses)
         log = verify(work, program, expected, f"X-Input {name}", "+enumerate_device", f"+entry={entry:x}")
         assert log.count("REPORT 3 ") == 1, (name, log)
+
+    check("SETUP STALL", [ack], stall, [], [])
+    check("SETUP NAK", [ack], nak, [], [])
+    check("SETUP timeout", [ack], [], [], [])
+    check("IN STALL", [ack], ack, [stall], [])
+    check("IN timeout", [ack], ack, [[]], [])
+    check("split IN", [ack], ack, [data_packet(0x4b, range(8)), data_packet(0xc3, range(8, 16)),
+                                   data_packet(0x4b, range(16, 20))], [nak, ack])
+
+    data = [data_packet(0x4b, range(20))]
+    check("IN success", [ack], ack, data, [ack])
+    for name, replies in [
+        ("STALL", [stall]), ("timeout", [[]]), ("NAK then ACK", [nak, ack]),
+        ("repeated NAK then STALL", [nak, nak, stall]), ("repeated NAK then timeout", [nak, nak, []]),
+    ]:
+        check(f"LED {name}", replies, ack, data, [ack])
+        check(f"OUT status {name}", [ack], ack, data, replies)
+    check("both busy then ACK", [nak] * 10 + [ack], ack, data, [nak] * 10 + [ack])
 
 
 def check_set_address(work, image, labels):
@@ -234,6 +246,12 @@ def check_enumeration(work, image, labels, speed):
     ]
     if speed:
         scenarios.append(("Switch Pro", interface(0, 0, 1, subclass=0), [], []))
+        # The paired 8BitDo receiver presents X-Input before its boot keyboard.
+        receiver = list(bytes.fromhex(
+            "09 04 00 00 02 ff 5d 01 00 "
+            "11 21 00 01 01 25 81 14 00 00 00 00 13 02 08 00 00 "
+            "07 05 81 03 20 00 01 07 05 02 03 20 00 01"))
+        scenarios.append(("8BitDo 3106", receiver + interface(1, 1, 3), [], []))
     entry = 0x7f0
     program = image + [0] * (entry - len(image)) + EOP + [0x79, labels["initialise"] >> 3]
 
@@ -242,6 +260,8 @@ def check_enumeration(work, image, labels, speed):
         vid_pid = [0xed, 0xfe, 0xdb, 0x0a] if name == "TMK legacy" else [0x34, 0x12, 0xcd, 0xab]
         if name == "Switch Pro":
             vid_pid = [0x7e, 0x05, 0x09, 0x20]
+        elif name == "8BitDo 3106":
+            vid_pid = [0xc8, 0x2d, 0x06, 0x31]
         device = [18, 1, 0, 2, 0, 0, 0, max_packet, *vid_pid, 0, 1, 0, 0, 0, 1]
         config = [9, 2, 9 + len(descriptors), 0, len(descriptors) // 25, 1, 0, 0x80, 50] + descriptors
         ack, nak, stall, status = [0xd2], [0x5a], [0x1e], data_packet(0x4b, [])
@@ -277,6 +297,24 @@ def check_enumeration(work, image, labels, speed):
         setup(1, [0, 9, 1, 0, 0, 0, 0, 0])
         exchange(token(0), status)
         exchange([0x80, 0xd2])
+
+        if name == "8BitDo 3106":
+            exchange(token(2, 0xe1))
+            exchange([0x80, *data_packet(0xc3, [1, 3, 2])], ack)
+            setup(1, [0xc1, 1, 0, 1, 0, 0, 20, 0])
+            exchange(token(0), data_packet(0x4b, range(20)))
+            exchange([0x80, 0xd2])
+            # Retry a busy OUT status before polling the gamepad.
+            for reply in (nak, ack):
+                exchange(token(0, 0xe1))
+                exchange([0x80, *status], reply)
+            exchange(token(1), data_packet(0xc3, [0, 20, 1, 0x10] + [0] * 16))
+            exchange([0x80, 0xd2])
+            write_responses(work, responses)
+            log = verify(work, program, expected, name, "+enumerate_device", f"+entry={entry:x}")
+            assert re.findall(r"^GAME .*", log, re.M) == ["GAME 0010 1000 00 0000"], log
+            print("PASS 8BitDo 3106 vendor OUT status retry and first report")
+            continue
 
         setup(1, [0x21, 0x0a, 0, 0, 0, 0, 0, 0])
         if name == "Switch Pro":
@@ -355,7 +393,7 @@ def main():
                  ROOT / "rtl/ukp.sv", ROOT / "rtl/hid.sv", ROOT / "rtl/usb_hid_host_rom.v", ROOT / "tb/ukp_tx_tb.sv"], cwd=work)
             if speed:
                 check_xinput_init(work, image, labels)
-                print("PASS X-Input vendor request and first interrupt poll")
+                print("PASS X-Input LED and vendor OUT status retries, fallback and first interrupt poll")
             check_transmission(work, image, labels)
             check_set_address(work, image, labels)
             print(f"PASS SET_ADDRESS at FULL_SPEED={speed}")

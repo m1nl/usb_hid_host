@@ -306,10 +306,11 @@ get_hid_report_ready:
 xinput_init:
 ; huge thanks to Jakob
 ; ref: https://jakob.space/blog/sorry-guys-i-have-to-troubleshoot-my-usb-drivers-before-i-can-play.html
-; XINPUT_LED (1)
+; Retry the LED command while busy. STALL or timeout skips to the vendor request.
     call frame
     call out1x
     call xinput_led
+    bnak xinput_init
 
 ; some third-party controllers Xbox 360-style controllers
 ; require this message to finish initialization
@@ -327,6 +328,12 @@ read_xinput_magic:
     call control_in10
     bstall init_finished
     bnz read_xinput_magic
+
+; Retry the optional OUT status while busy. STALL or timeout still allows polling.
+xinput_status:
+    call frame
+    call status_out10
+    bnak xinput_status
 
 ; ---- initialization finished
 init_finished:
@@ -403,16 +410,20 @@ status_read00:
 
 status_read10:
     call frame
+    call status_out10
+    bnak status_read10    ; busy: retry the same DATA1 status transaction
+    bstall connerr        ; STALL or receive timeout: restart enumeration
+    ret
+
+status_out10:
     outb 0x80             ; SYNC
     outb 0xe1             ; PID=OUT
     outb 0x01             ; ADDR:ENDP=1:0
     outb 0xe8             ; + CRC5
     out4 0x03             ; EOP
     hiz
-    call status_zlp
-    bnak status_read10    ; busy: retry the same DATA1 status transaction
-    bstall connerr        ; STALL or receive timeout: restart enumeration
-    ret
+    bjmp status_zlp       ; return the handshake flags to the caller
+
 get_device:               ; request device descriptor
     outb 0x80             ; SYNC
     outb 0xc3             ; PID=DATA0
