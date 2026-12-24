@@ -73,7 +73,7 @@ Directions and primary buttons are bit vectors indexed by port. For example, `ga
 | TMK ADB converter (`feed:0adb`) | Device-specific keyboard and mouse polling and report handling. |
 | Arduino and SparkFun AVR keyboards | The microcode recognizes VIDs `2341` and `1b4f` with the standard CDC association layout (`02/00/00`), across PIDs. It uses IN endpoint 4 and expects report ID 2 followed by the eight-byte keyboard payload. The standard Caterina layout (`02/02/01`) is excluded. |
 | Gamepads | Xbox 360-compatible initialization and device-specific 8BitDo mappings, including the Micro in D-Input mode (`2dc8:9020`). |
-| Switch Pro ID (`057e:2009`) | Sends `80 04` once on OUT endpoint 2, then polls IN endpoint 1. Decodes report `0x30` using the 8BitDo M30 2.4G layout. Other controllers sharing the ID may need additional initialization. |
+| Switch Pro ID (`057e:2009`) | Skips the HID report descriptor, sends `80 04` once on OUT endpoint 2, then polls IN endpoint 1. Decodes report `0x30` using the 8BitDo M30 2.4G layout. Other controllers sharing the ID may need additional initialization. |
 | SpeedLink Competition Pro Extra | PC (`0738:2217`) uses bytes 0/1/2 for buttons/X/Y. Android (`0079:181c`) uses bytes 0/3/4 and maps button bits 3/0/4/1 to A/B/X/Y. PS3 mode is unsupported. |
 | Generic joysticks | For 3–4 byte reports, use X/Y in bytes 0/1 and A/B/X/Y in byte 2 bits 0–3 (legacy Competition Pro and simple DB9 adapters). Other lengths retain the SNES-style mapping, which needs bytes 3/4 for axes and 5/6 for buttons. |
 | THEC64 (`1c59:0023`, `1c59:0024`) | Same button and length rules as generic joysticks, with X/Y always in bytes 0/1. This also handles the three-byte adapter. The long-report layout is provisional. |
@@ -82,7 +82,7 @@ The AVR keyboard profile assumes CDC is enabled, the HID interface uses endpoint
 
 In Switch mode, the M30's A/B/X/Y and Select/Start map directly to the corresponding outputs. Its D-pad drives the left stick fields. The decoder also accepts the digital D-pad bits. For port `p`, `game_extra[4*p +: 4]` is `{Z, L, C, R}` in the usual `{LT, LB, RT, RB}` order. On a standard Switch layout these bits correspond to `{L, ZL, R, ZR}`.
 
-The core targets directly attached devices and built-in report layouts. Non-boot HID gamepads skip the optional HID report descriptor read and boot protocol setup. A new layout usually requires a decoder mapping and may also need a microcode change for interface setup or endpoint selection. The receiver uses packet framing and leaves receive CRC16 unchecked.
+The core targets directly attached devices and built-in report layouts. Non-boot HID gamepads skip boot protocol setup. A new layout usually requires a decoder mapping and may also need a microcode change for interface setup or endpoint selection. The receiver uses packet framing and leaves receive CRC16 unchecked.
 
 ### Tested devices
 
@@ -147,6 +147,12 @@ The scheduler alternates ports every 0.5 ms. During enumeration and polling, eac
 After the first reset, the host requests up to 64 bytes of the device descriptor at address 0. It ACKs the first data packet, even if empty, and resets the device again without an OUT status stage. This avoids repeating IN requests after an empty probe from the 8BitDo M30 receiver.
 
 The host then assigns address 1 and waits at least 2.5 ms after the SET_ADDRESS status stage. It requests up to 64 device descriptor bytes again, keeping the first 16 for VID/PID extraction, and reads 18 configuration descriptor bytes. Both reads at address 1 finish with OUT status.
+
+Before `SET_CONFIGURATION`, the host probes strings on every supported device in [Linux order](https://github.com/torvalds/linux/blob/v7.0/drivers/usb/core/hub.c#L2369-L2383). It uses the fixed 8BitDo indexes for languages (0), product (2), manufacturer (1) and serial (3), LANGID `0x0409` for text and a request length of 255 bytes. These are best-effort probes. The host discards the first data packet, ACKs it and sends OUT status without fetching further packets. Missing strings, NAK, STALL and timeout do not block configuration.
+
+After `SET_IDLE`, the host normally requests the first nine bytes of the HID report descriptor on interface 0 and discards the data. It retries the current stage on NAK and continues initialization on STALL or timeout. A persistent NAK can block both ports. Non-boot gamepads skip `SET_PROTOCOL`.
+
+In Switch mode, the M30 sends more than nine bytes and repeatedly NAKs an early OUT status. Gamepads matching both VID `057e` and PID `2009` therefore skip this probe and go directly from `SET_IDLE` to the `80 04` command. The earlier device, configuration and string requests are unchanged.
 
 For all X-Input devices, the host sends the LED command and requests 20 bytes from the vendor interface. After receiving all 20 bytes, it sends a zero-length DATA1 packet on endpoint 0 to complete the OUT status stage before polling. If the vendor request stalls or times out during setup or data transfer, the host skips the status stage and starts polling.
 

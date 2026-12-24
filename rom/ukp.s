@@ -202,7 +202,7 @@ enumerate:
     bz cstart
 
 ; ---- initialization sequence
-    bjmp do_config
+    bjmp device_strings
 
 initialise:
 ; SET_ADDRESS (0, 1)
@@ -229,6 +229,37 @@ address_recovery:
 
     bjmp enumerate
 
+; Linux order before SET_CONFIGURATION. Probe fixed 8BitDo string indexes
+; on every device. Missing strings are harmless. Discard all string data.
+device_strings:
+    call setup_frame10
+    ldi 0                 ; supported languages
+    call string_request
+    outb 0xd4             ; CRC16
+    outb 0x64
+    call string_reply
+
+    call setup_frame10
+    ldi 2                 ; product
+    call string_request
+    outb 0x97             ; CRC16
+    outb 0xdb
+    call string_reply
+
+    call setup_frame10
+    ldi 1                 ; manufacturer
+    call string_request
+    outb 0x97             ; CRC16
+    outb 0xe8
+    call string_reply
+
+    call setup_frame10
+    ldi 3                 ; serial number
+    call string_request
+    outb 0x96             ; CRC16
+    outb 0x0a
+    call string_reply
+
 do_config:
 ; SET_CONFIGURATION (1, 1)
     call setup_frame10
@@ -253,26 +284,32 @@ do_config:
     ldi 64
     call control_in10
 
-; Non-boot HID gamepads use fixed layouts. Skip the optional report
-; descriptor read and SET_PROTOCOL, which can NAK indefinitely.
+; Only the Switch Pro gamepad profile bypasses the HID report probe.
     load 5
     sub 3
-    bz switch_init
+    bz check_switch
 
-; Read the first nine report-descriptor bytes; contents remain unused.
-; GET_DESCRIPTOR (HID, 1, 0)
+; Probe the first nine bytes on other HID devices.
+; Retry the current stage on NAK. STALL or timeout skips the rest.
+setup_hid_report:
     call setup_frame10
     call get_hid_report
+    bnak setup_hid_report
+    bstall get_hid_report_ready
     ldi 72                ; receive 9 bytes of data from device
     start                 ; mark start of read transaction
-;
-; IN(1,0), ACK() - read but ignore contents
 read_get_hid_report:
     call control_in10
     bstall get_hid_report_ready
     bnz read_get_hid_report
-    call status_read10
+hid_report_status:
+    call frame
+    call status_out10
+    bnak hid_report_status
 get_hid_report_ready:
+    load 5
+    sub 3
+    bz init_finished      ; non-boot gamepads skip SET_PROTOCOL
 
 ; SET_PROTOCOL(boot), interface 0.
     call setup_frame10
@@ -591,7 +628,8 @@ status_eop:
     hiz
     ret
 
-setup00:
+setup_frame00:
+    call frame
     outb 0x80             ; SYNC
     outb 0x2d             ; PID
     outb 0x00             ; ADDR:ENDP=0:0
@@ -600,7 +638,8 @@ setup00:
     hiz
     ret
 
-setup10:
+setup_frame10:
+    call frame
     outb 0x80             ; SYNC
     outb 0x2d             ; PID
     outb 0x01             ; ADDR:ENDP=1:0
@@ -851,6 +890,46 @@ boot_mouse_retry:
     bnz boot_mouse_status
     ret
 
+; GET_DESCRIPTOR(String, W). Return in time for the caller's CRC16.
+string_request:
+    outb 0x80             ; SYNC
+    outb 0xc3             ; DATA0
+    outb 0x80
+    outb 0x06
+    outr w                ; string index
+    outb 0x03             ; STRING
+    bz .language_list
+    outb 0x09             ; LANGID 0x0409
+    outb 0x04
+    outb 0xff             ; wLength = 255
+    outb 0x00
+    ret
+
+.language_list:
+    outb 0x00             ; index 0 requires LANGID 0
+    outb 0x00
+    outb 0xff
+    outb 0x00
+    ret
+
+; One attempt per stage. ACK the first packet, then send OUT DATA1.
+; The next SETUP supersedes an incomplete or rejected string read.
+string_reply:
+    out4 0x03             ; EOP immediately after the caller's CRC16
+    hiz
+    call rcvdt
+    bnak control_in10_ready
+    bstall control_in10_ready
+    call frame
+    call in10
+    ldi 0                 ; wait for EOP without writing the HID buffer
+    call rcvdt2
+    bnak control_in10_ready
+    bstall control_in10_ready
+    call sendack
+    call frame
+    bjmp status_out10
+
 read_descriptor10:
     call frame
     call in10
@@ -871,16 +950,6 @@ status_zlp:
     out4 0x03             ; EOP
     hiz                   ; release bus for the device handshake
     bjmp rcvdt            ; receive handshake; tail jump preserves return stack
-
-setup_frame00:
-    call frame
-    call setup00
-    ret
-
-setup_frame10:
-    call frame
-    call setup10
-    ret
 
 ; set polling interval depending on typ_next, full_speed, x_input, VID, PID
 getpollinterval:
@@ -1081,21 +1150,23 @@ configure_gamepad:
     ret
 
 ; 8BitDo M30 2.4G in Switch mode uses the shared Pro Controller ID.
-; A single NO_TIMEOUT command enables input after a cold start.
-switch_init:
+check_switch:
     load 1
     sub 0x05              ; VID 057e
-    bnz init_finished
+    bnz setup_hid_report
     load 0
     sub 0x7e
-    bnz init_finished
+    bnz setup_hid_report
     load 3
     sub 0x20              ; PID 2009
-    bnz init_finished
+    bnz setup_hid_report
     load 2
     sub 0x09
-    bnz init_finished
+    bnz setup_hid_report
 
+; The M30 ignores wLength=9 and NAKs early OUT status. Skip the probe.
+; A single NO_TIMEOUT command enables input after a cold start.
+switch_init:
 ; Keep the report ID, three button bytes and the upper stick bits.
     ldi 7                 ; GAME_SWITCH_PRO
     save 5 0

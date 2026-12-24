@@ -14,7 +14,7 @@ OUT = 0xE1
 IN = 0x69
 SOF = 0xA5
 
-DEVICE_DESCRIPTOR = bytes.fromhex("12 01 00 02 00 00 00 40 c8 2d 78 56 00 01 01 02 03 01")
+DEVICE_DESCRIPTOR = bytes.fromhex("12 01 00 02 00 00 00 40 c8 2d 78 56 00 01 01 02 00 01")
 CONFIG_DESCRIPTOR = (
     bytes.fromhex("09 02 22 00 01 01 00 a0 32")  # Configuration
     + bytes.fromhex("09 04 00 00 01 03 01 01 00")  # HID boot keyboard interface
@@ -72,6 +72,19 @@ class UsbDevice:
         await self.exchange(token(OUT, 1))
         await self.exchange(data_packet(DATA1), ACK)
 
+    async def read_string(self, index, payload):
+        lang = [9, 4] if index else [0, 0]
+        await self.setup(1, [0x80, 6, index, 3, *lang, 255, 0])
+        if payload is None:
+            await self.exchange(token(IN, 1), STALL)
+            return
+        before = int(self.usb.dut.dbg_hid_report.value)
+        await self.exchange(token(IN, 1), data_packet(DATA1, payload))
+        await self.exchange(ACK)
+        assert int(self.usb.dut.dbg_hid_report.value) == before
+        await self.exchange(token(OUT, 1))
+        await self.exchange(data_packet(DATA1), ACK)
+
     async def control_write(self, address, request):
         await self.setup(address, request)
         await self.exchange(token(IN, address), data_packet(DATA1))
@@ -89,6 +102,11 @@ class UsbDevice:
         await self.control_write(0, [0, 5, 1, 0, 0, 0, 0, 0])  # SET_ADDRESS
         await self.read_descriptor(0x80, 1, device)
         await self.read_descriptor(0x80, 2, config[:18])
+        await self.read_string(0, bytes.fromhex("04 03 09 04"))
+        await self.read_string(2, bytes([44, 3]) + "8BitDo Pro 3 Wireless".encode("utf-16le"))
+        await self.read_string(1, bytes([14, 3]) + "8BitDo".encode("utf-16le"))
+        serial = bytes([10, 3]) + "1234".encode("utf-16le") if device[16] else None
+        await self.read_string(3, serial)
         await self.control_write(1, [0, 9, 1, 0, 0, 0, 0, 0])  # SET_CONFIGURATION
 
 

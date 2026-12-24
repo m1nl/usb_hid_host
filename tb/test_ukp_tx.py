@@ -241,11 +241,20 @@ def check_enumeration(work, image, labels, speed):
         ("keyboard-only", interface(0, 1, 1), [(0, "ok"), (1, "setup_stall")], [1, 1]),
         ("mouse-only", interface(0, 2, 1), [(0, "ok")], [1, 1]),
         ("non-boot gamepad", interface(0, 0, 1, subclass=0), [], [1, 1]),
+        ("report setup STALL", interface(0, 0, 1, subclass=0), [], [1]),
+        ("report IN STALL", interface(0, 0, 1, subclass=0), [], [1]),
+        ("report status STALL", interface(0, 0, 1, subclass=0), [], [1]),
         ("TMK legacy", interface(0, 1, 1) + interface(1, 2, 2) + interface(2, 0, 3),
          [(0, "ok")], [2, 1]),
     ]
     if speed:
-        scenarios.append(("Switch Pro", interface(0, 0, 1, subclass=0), [], []))
+        switch = list(bytes.fromhex(
+            "09 04 00 00 02 03 00 00 00 09 21 11 01 00 01 22 cb 00 "
+            "07 05 81 03 40 00 04 07 05 02 03 40 00 08"))
+        scenarios.append(("Switch Pro", switch, [], []))
+        # A partial ID match must keep the nine-byte probe and skip 80 04.
+        scenarios.append(("Switch VID only", switch, [], [1]))
+        scenarios.append(("Switch PID only", switch, [], [1]))
         # The paired 8BitDo receiver presents X-Input before its boot keyboard.
         receiver = list(bytes.fromhex(
             "09 04 00 00 02 ff 5d 01 00 "
@@ -258,8 +267,13 @@ def check_enumeration(work, image, labels, speed):
     for name, descriptors, protocols, endpoints in scenarios:
         max_packet = 64 if speed and name not in ("mouse-only", "TMK legacy") else 8
         vid_pid = [0xed, 0xfe, 0xdb, 0x0a] if name == "TMK legacy" else [0x34, 0x12, 0xcd, 0xab]
-        if name == "Switch Pro":
+        is_switch = name == "Switch Pro"
+        if is_switch:
             vid_pid = [0x7e, 0x05, 0x09, 0x20]
+        elif name == "Switch VID only":
+            vid_pid = [0x7e, 0x05, 0x08, 0x20]
+        elif name == "Switch PID only":
+            vid_pid = [0x7f, 0x05, 0x09, 0x20]
         elif name == "8BitDo 3106":
             vid_pid = [0xc8, 0x2d, 0x06, 0x31]
         device = [18, 1, 0, 2, 0, 0, 0, max_packet, *vid_pid, 0, 1, 0, 0, 0, 1]
@@ -277,23 +291,52 @@ def check_enumeration(work, image, labels, speed):
             exchange([0x80, 0x2d, address, 0xe8 if address else 0x10])
             exchange([0x80, *data_packet(0xc3, payload)], response)
 
-        def read_descriptor(kind, descriptor):
+        def read_descriptor(kind, descriptor, retry=False, status_reply=ack):
             request_type = 0x81 if kind == 0x22 else 0x80
             length = 64 if kind == 1 else len(descriptor)
-            setup(1, [request_type, 6, 0, kind, 0, 0, length, 0])
+            request = [request_type, 6, 0, kind, 0, 0, length, 0]
+            if retry:
+                setup(1, request, nak)
+            setup(1, request)
             # The host keeps 16 device bytes but ACKs the entire last packet.
             for index in range(0, 16 if kind == 1 else length, max_packet):
                 pid = 0x4b if index // max_packet % 2 == 0 else 0xc3
+                if retry:
+                    exchange(token(0), nak)
                 exchange(token(0), data_packet(pid, descriptor[index:index + max_packet]))
                 exchange([0x80, 0xd2])
+            if retry:
+                exchange(token(0, 0xe1))
+                exchange([0x80, *status], nak)
             exchange(token(0, 0xe1))
-            exchange([0x80, *status], ack)
+            exchange([0x80, *status], status_reply)
 
         setup(0, [0, 5, 1, 0, 0, 0, 0, 0])
         exchange([0x80, 0x69, 0, 0x10], status)
         exchange([0x80, 0xd2])
         read_descriptor(1, device)
         read_descriptor(2, config[:18])
+        # Fixed string probes, even if the device advertises no strings.
+        # Fail each stage independently and still require normal configuration.
+        for index in (0, 2, 1, 3):
+            lang = [9, 4] if index else [0, 0]
+            request = [0x80, 6, index, 3, *lang, 255, 0]
+            reply = {0: stall, 2: nak, 1: [], 3: ack}[index]
+            if name == "keyboard-only" and reply != ack:
+                setup(1, request, reply)
+                continue
+            setup(1, request)
+            if name == "mouse-only" and reply != ack:
+                exchange(token(0), reply)
+                continue
+            if name not in ("keyboard-only", "mouse-only", "8BitDo 3106", "non-boot gamepad"):
+                exchange(token(0), stall)
+                continue
+            payload = [4, 3, 9, 4] if not index else [6, 3, 65, 0, 66, 0]
+            exchange(token(0), data_packet(0x4b, payload))
+            exchange([0x80, 0xd2])
+            exchange(token(0, 0xe1))
+            exchange([0x80, *status], reply if name == "non-boot gamepad" else ack)
         setup(1, [0, 9, 1, 0, 0, 0, 0, 0])
         exchange(token(0), status)
         exchange([0x80, 0xd2])
@@ -317,18 +360,27 @@ def check_enumeration(work, image, labels, speed):
             continue
 
         setup(1, [0x21, 0x0a, 0, 0, 0, 0, 0, 0])
-        if name == "Switch Pro":
+        if is_switch:
             exchange(token(0), stall)  # M30 stalls SET_IDLE
+        else:
+            exchange(token(0), status)
+            exchange([0x80, 0xd2])
+
+        # Only 057e:2009 goes directly from SET_IDLE to NO_TIMEOUT.
+        if is_switch:
             exchange(token(2, 0xe1))
             exchange([0x80, *data_packet(0xc3, [0x80, 0x04])], ack)
             for index, (payload, _) in enumerate(switch_reports()):
                 exchange(token(1), data_packet(0xc3 if index % 2 == 0 else 0x4b, payload))
                 exchange([0x80, 0xd2])
+        elif name == "report setup STALL":
+            setup(1, [0x81, 6, 0, 0x22, 0, 0, 9, 0], stall)
+        elif name == "report IN STALL":
+            setup(1, [0x81, 6, 0, 0x22, 0, 0, 9, 0])
+            exchange(token(0), stall)
         else:
-            exchange(token(0), status)
-            exchange([0x80, 0xd2])
-        if protocols:
-            read_descriptor(0x22, [0] * 9)
+            read_descriptor(0x22, [0] * 9, retry=name == "non-boot gamepad",
+                            status_reply=stall if name == "report status STALL" else ack)
 
         for iface, outcome in protocols:
             setup(1, [0x21, 0x0b, 0, 0, iface, 0, 0, 0], stall if outcome == "setup_stall" else ack)
@@ -366,10 +418,10 @@ def check_enumeration(work, image, labels, speed):
             exchange(token(endpoint), nak)
         write_responses(work, responses)
         log = verify(work, program, expected, name, "+enumerate_device", f"+entry={entry:x}")
-        if name == "Switch Pro":
+        if is_switch:
             games = [line for line in log.splitlines() if line.startswith("GAME ")]
             assert games == ["GAME " + bits for _, bits in switch_reports()], games
-            print("PASS Switch Pro initialization and M30 controls")
+            print(f"PASS {name} initialization and M30 controls")
         if name == "combo with no matching VID/PID":
             reports = [line for line in log.splitlines() if line.startswith("REPORT ")]
             assert reports == ["REPORT 1 02 04 0 00 00", "REPORT 2 00 00 1 06 fe",
