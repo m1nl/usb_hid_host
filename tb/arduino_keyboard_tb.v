@@ -196,6 +196,13 @@ module test;
     end
   endtask
 
+  task check_extra(input reg [3:0] expected);
+    begin
+      if (dut.game_extra[3:0] !== expected)
+        $fatal(1, "Extra buttons %b, expected %b", dut.game_extra[3:0], expected);
+    end
+  endtask
+
   integer profile;
   reg [15:0] vendor, product;
 
@@ -280,14 +287,48 @@ module test;
     tick;
 
     gamepad_config(16'h0079, 16'h0011, 0, 3'd0, 16'h00ff);
-    joystick_report(7, 64'h00_30_2f_7fff_7f7f01, 10'b0100_0001_11);
+    joystick_report(7, 64'h00_30_2f_7fff_7f7f01, 10'b0100_0010_11);
     joystick_report(8, 64'h00_00_0f_7f7f_7f7f01, 10'b0000_0000_00);
-    joystick_report(16, 64'h00_00_4f_007f_7f7f01, 10'b0010_0010_00);
+    joystick_report(16, 64'h00_00_4f_007f_7f7f01, 10'b0010_0001_00);
+
+    // Generic pads share the M30's Z/L/C/R slots, including at the length limits.
+    joystick_report(7, 64'h00_01_0f_7f7f_7f7f01, 10'b0);
+    check_extra(4'b1000);
+    joystick_report(16, 64'h00_0f_0f_7f7f_7f7f01, 10'b0);
+    check_extra(4'b1111);
+    joystick_report(3, 24'h00_8080, 10'b0);
+    check_extra(4'b0000);
+    // On a six-byte report the first CRC byte occupies dat[6].
+    begin_packet;
+    repeat (6) byte_in(8'h00);
+    byte_in(8'h0f); byte_in(8'h00);
+    end_packet; tick;
+    check_extra(4'b0000);
+    tick;
+
+    // Captured M30 SEGA-mode reports use the generic profile.
+    gamepad_config(16'h0ca3, 16'h0024, 0, 3'd0, 16'h00ff);
+    joystick_report(8, 64'h00_00_4f_7f7f_7f7f01, 10'b0000_0001_00);  // A
+    joystick_report(8, 64'h00_00_2f_7f7f_7f7f01, 10'b0000_0010_00);  // B
+    joystick_report(8, 64'h00_00_8f_7f7f_7f7f01, 10'b0000_0100_00);  // X
+    joystick_report(8, 64'h00_00_1f_7f7f_7f7f01, 10'b0000_1000_00);  // Y
+    joystick_report(8, 64'h00_02_0f_7f7f_7f7f01, 10'b0);
+    check_extra(4'b0010);  // C
+    joystick_report(8, 64'h00_01_0f_7f7f_7f7f01, 10'b0);
+    check_extra(4'b1000);  // Z
+    joystick_report(8, 64'h00_04_0f_7f7f_7f7f01, 10'b0);
+    check_extra(4'b0100);  // L
+    joystick_report(8, 64'h00_08_0f_7f7f_7f7f01, 10'b0);
+    check_extra(4'b0001);  // R
+    joystick_report(8, 64'h00_00_0f_7f7f_7f7f01, 10'b0);
+    check_extra(4'b0000);
 
     gamepad_config(16'h1c59, 16'h0023, 0, 3'd6, 16'h00ff);
-    joystick_report(8, 64'h00_00_2f_808080_00ff, 10'b0110_0001_00);
+    joystick_report(8, 64'h00_00_2f_808080_00ff, 10'b0110_0010_00);
+    joystick_report(8, 64'h00_36_2f_808080_00ff, 10'b0110_0010_11);
+    check_extra(4'b0110);
     gamepad_config(16'h1c59, 16'h0024, 0, 3'd6, 16'h00ff);
-    joystick_report(8, 64'h00_00_4f_808080_ff00, 10'b1001_0010_00);
+    joystick_report(8, 64'h00_00_4f_808080_ff00, 10'b1001_0001_00);
     joystick_report(3, 24'h01_7ffe, 10'b0100_0001_00);
     gamepad_config(16'h1c59, 16'h0026, 0, 3'd0, 16'h00ff);
     gamepad_config(16'h2dc8, 16'h9020, 1, 3'd3, 16'h02bd);

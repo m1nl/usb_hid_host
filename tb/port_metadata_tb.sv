@@ -143,6 +143,16 @@ module port_metadata_tb #(
     @(negedge clk);
 
     connected     = 2'b11;
+    // Generic A+X and Z+C on port 1. The swap flag only affects the face pairs.
+    selected_port = 1;
+    save_config(5, 0);
+    save_config(6, 8'hff);
+    save_config(7, 0);
+    send_report(1, 3'd3, 80'h0000_00_03_cf_7f7f_7f7f01, 8);
+    if ({game_a[1], game_b[1], game_x[1], game_y[1]} !== (SWAP_AB_XY ? 4'b0101 : 4'b1010))
+      $fatal(1, "Incorrect generic face buttons with SWAP_AB_XY=%0d", SWAP_AB_XY);
+    if (game_extra !== 8'ha0) $fatal(1, "Incorrect generic extra buttons");
+
     selected_port = 0;
     save_config(5, 3);
     save_config(6, 8'hbd);

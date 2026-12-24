@@ -80,7 +80,9 @@ Directions and primary buttons are bit vectors indexed by port. For example, `ga
 
 The AVR keyboard profile assumes CDC is enabled, the HID interface uses endpoint 4, and Keyboard is the sole HID report producer. Other interface orders, report IDs, and NKRO layouts can require another profile.
 
-In Switch mode, the M30's A/B/X/Y and Select/Start map directly to the corresponding outputs. Its D-pad drives the left stick fields. The decoder also accepts the digital D-pad bits. For port `p`, `game_extra[4*p +: 4]` is `{Z, L, C, R}` in the usual `{LT, LB, RT, RB}` order. On a standard Switch layout these bits correspond to `{L, ZL, R, ZR}`.
+Generic and THEC64 long reports map A/B/X/Y to byte 5 bits 6/5/7/4 (zero-based). For reports of at least seven bytes, `game_extra[4*p +: 4]` uses byte 6 bits `{0, 2, 1, 3}`. On the M30 in SEGA mode (`0ca3:0024`), these are `{Z, L, C, R}` and the face buttons match their physical labels. Setting `SWAP_AB_XY=1` restores the previous long-report face-button order and also swaps those pairs on all other profiles and both ports.
+
+In Switch mode, the M30's A/B/X/Y and Select/Start map directly to the corresponding outputs. Its D-pad can drive the left stick fields or the digital D-pad bits. For port `p`, `game_extra[4*p +: 4]` is `{Z, L, C, R}` in the usual `{LT, LB, RT, RB}` order. On a standard Switch layout these bits correspond to `{L, ZL, R, ZR}`.
 
 The core targets directly attached devices and built-in report layouts. Non-boot HID gamepads skip boot protocol setup. A new layout usually requires a decoder mapping and may also need a microcode change for interface setup or endpoint selection. The receiver uses packet framing and leaves receive CRC16 unchecked.
 

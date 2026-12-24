@@ -367,9 +367,12 @@ always @(*) begin
         if (short_joystick) begin  // DB9 adapters and legacy Competition Pro
           {game_y, game_x, game_b, game_a} = dat[2][3:0];
         end else begin  // SNES-style pads and THEC64
-          {game_a, game_b} = {dat[5][5], dat[5][6]};
-          {game_x, game_y} = {dat[5][4], dat[5][7]};
+          {game_a, game_b} = {dat[5][6], dat[5][5]};
+          {game_x, game_y} = {dat[5][7], dat[5][4]};
           {game_sel, game_sta} = {dat[6][4], dat[6][5]};
+          // Byte 6 is payload only for reports of at least seven bytes.
+          if (rcvct >= 4'd7)
+            game_extra = {dat[6][0], dat[6][2], dat[6][1], dat[6][3]};  // Z, L, C, R
         end
       end
     endcase
